@@ -97,6 +97,8 @@ export interface AppliedOpDoc {
   _id: string; // opId
   deviceId: string;
   userId: string;
+  /** The business it was applied for (absent on ops applied before D57). */
+  businessId?: string;
   appliedAt: Date;
   result: Pick<PushOpResult, "opId" | "result" | "serverSeq" | "rev">;
 }
@@ -137,9 +139,12 @@ export interface PushSubscriptionDoc {
   createdAt: string;
 }
 
-/** Deployment-wide settings (owner): one document _id: "app". */
+/**
+ * Per-business app settings (owner), `_id` = businessId (D57). Before multi-owner there was one
+ * deployment-wide document `_id: "app"`; `migrateMultiOwner` copies it to the original business.
+ */
 export interface AppSettingsDoc {
-  _id: "app";
+  _id: string;
   /** Hour (IST, 0–23) of the daily reminder digest. */
   digestHour: number;
   defaultLanguage: "bn" | "en";
@@ -151,6 +156,8 @@ export interface AppSettingsDoc {
 export interface ClientErrorDoc {
   _id: string;
   at: Date;
+  /** Absent on reports saved before multi-owner (those are matched by userId). */
+  businessId?: string;
   userId: string;
   deviceId: string;
   route: string;
@@ -266,10 +273,12 @@ export async function getDb(): Promise<Db> {
   const db = client.db(serverEnv().dbName);
   const cache = globalThis.__dkMongo!;
   if (!cache.indexes) {
-    cache.indexes = ensureIndexes(db).catch((e) => {
-      cache.indexes = undefined;
-      throw e;
-    });
+    cache.indexes = ensureIndexes(db)
+      .then(() => upgradeQuietly(db))
+      .catch((e) => {
+        cache.indexes = undefined;
+        throw e;
+      });
   }
   await cache.indexes;
   return db;
@@ -324,7 +333,9 @@ export async function ensureIndexes(db: Db): Promise<void> {
       { key: { businessId: 1, godownId: 1, expenseDate: -1 } },
       { key: { businessId: 1, godownId: 1, "source.id": 1 } },
       { key: { businessId: 1, godownId: 1, dispatchId: 1 } },
-      { key: { number: 1 }, unique: true },
+      // Unique per business (D57): two owners may both have a Gola "RP", and one phone may be
+      // used by both, so the same number can exist in two businesses. Replaces `number_1`.
+      { key: { businessId: 1, number: 1 }, unique: true },
       { key: { godownId: 1, groupId: 1 } },
       { key: { serverSeq: 1 } },
     ]),
@@ -349,7 +360,8 @@ export async function ensureIndexes(db: Db): Promise<void> {
       { key: { godownId: 1, roles: 1 } },
       { key: { godownId: 1, searchKey: 1 } },
     ]),
-    k.godowns.createIndexes([{ key: { code: 1 }, unique: true }]),
+    // A Gola code is unique within its business (D57); replaces the deployment-wide `code_1`.
+    k.godowns.createIndexes([{ key: { businessId: 1, code: 1 }, unique: true }]),
     k.users.createIndexes([{ key: { phone: 1 }, unique: true }, { key: { businessId: 1 } }]),
     k.devices.createIndexes([{ key: { userId: 1 } }]),
     k.varieties.createIndexes([{ key: { godownId: 1 } }]),
@@ -379,7 +391,76 @@ export async function ensureIndexes(db: Db): Promise<void> {
       { key: { key: 1, at: 1 } },
     ]),
     k.accounts.createIndexes([{ key: { godownId: 1, key: 1 }, unique: true }]),
+    k.businesses.createIndexes([{ key: { createdAt: 1 } }]),
   ]);
+}
+
+/**
+ * The multi-owner upgrade steps (D57), after the indexes. A failure here must never stop the app
+ * from serving: it is logged and retried at the next start. Until then the old, stricter
+ * deployment-wide uniqueness simply stays (safe: it only refuses, never loses data).
+ */
+async function upgradeQuietly(db: Db): Promise<void> {
+  try {
+    await upgradeMultiOwner(db);
+  } catch (e) {
+    console.error(
+      JSON.stringify({
+        event: "MULTI_OWNER_UPGRADE_FAILED",
+        error: e instanceof Error ? e.message : String(e),
+      }),
+    );
+  }
+}
+
+/** The multi-owner upgrade (D57), throwing: for scripts and tests (call after `ensureIndexes`). */
+export async function upgradeMultiOwner(db: Db): Promise<void> {
+  await dropLegacyIndexes(db);
+  await migrateMultiOwner(db);
+}
+
+/**
+ * The per-business unique indexes (`ensureIndexes`) replace the old deployment-wide ones, which
+ * can go once the new ones exist. Dropping an index never touches a document.
+ */
+export async function dropLegacyIndexes(db: Db): Promise<void> {
+  const k = cols(db);
+  await dropIndexIfExists(k.godowns, "code_1");
+  await dropIndexIfExists(k.vouchers, "number_1");
+}
+
+async function dropIndexIfExists(
+  coll: { indexExists(name: string): Promise<boolean>; dropIndex(name: string): Promise<unknown> },
+  name: string,
+): Promise<void> {
+  try {
+    if (!(await coll.indexExists(name))) return;
+    await coll.dropIndex(name);
+  } catch (e) {
+    // Another instance dropped it first (IndexNotFound 27) / no collection yet (26).
+    const code = (e as { code?: number }).code;
+    if (code !== 27 && code !== 26) throw e;
+  }
+}
+
+/**
+ * Multi-owner upgrade (D57), run once per server start after the indexes, idempotent and
+ * additive: the old deployment-wide app settings (`_id: "app"`, digest hour, default language,
+ * last digest date) are copied to the ORIGINAL business, the earliest created one: before D57
+ * a deployment had exactly one. Nothing is deleted or rewritten.
+ */
+export async function migrateMultiOwner(db: Db): Promise<void> {
+  const k = cols(db);
+  const legacy = await k.appSettings.findOne({ _id: "app" });
+  if (!legacy) return;
+  const [first] = await k.businesses.find({}).sort({ createdAt: 1, _id: 1 }).limit(1).toArray();
+  if (!first) return;
+  if (await k.appSettings.findOne({ _id: first._id })) return;
+  try {
+    await k.appSettings.insertOne({ ...legacy, _id: first._id });
+  } catch (e) {
+    if ((e as { code?: number }).code !== 11000) throw e; // another instance copied it
+  }
 }
 
 /** Allocate `n` consecutive serverSeq values; returns the first. Call inside a transaction. */

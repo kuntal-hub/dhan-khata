@@ -25,6 +25,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { LogoutBlockedError, logout } from "@/client/auth/session";
 import { errorKey } from "@/client/errors";
+import { useUserPrefs } from "@/components/system/userPrefs";
 import { useI18n } from "@/i18n/I18nProvider";
 import type { TKey } from "@/i18n/translate";
 import { actions, useAppDispatch, useAppSelector } from "@/store";
@@ -51,7 +52,8 @@ const LINKS: Array<{
  * logged-in phones, sync, language, logout. Loaded on the first tap.
  */
 export function UserMenu({ open, onOpenChange }: LazyMenuProps) {
-  const { t, lang, setLang, setDigits } = useI18n();
+  const { t, lang } = useI18n();
+  const { changeLanguage, changeDigits } = useUserPrefs();
   const router = useRouter();
   const dispatch = useAppDispatch();
   const userName = useAppSelector((s) => s.session.userName);
@@ -94,8 +96,8 @@ export function UserMenu({ open, onOpenChange }: LazyMenuProps) {
           onSelect={() => {
             // Digits follow the language by default (Profile can set them separately).
             const next = lang === "bn" ? "en" : "bn";
-            setLang(next);
-            setDigits(next);
+            changeLanguage(next);
+            changeDigits(next);
           }}
         >
           <Languages className="size-5" aria-hidden />

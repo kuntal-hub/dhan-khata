@@ -1,7 +1,10 @@
 /**
- * Account routes (requirement_v2 §2.2): registration status, owner registration (auto-closing),
- * forgot password with the recovery code, recovery-code regeneration, business profile,
- * sessions (devices) and deleting an EMPTY Gola. Errors are codes, never sentences.
+ * Account routes (requirement_v2 §2.2): forgot password with the recovery code, recovery-code
+ * regeneration, business profile, sessions (devices) and deleting an EMPTY Gola. Errors are
+ * codes, never sentences.
+ *
+ * There is NO public way to create an owner (D57): one deployment serves many independent
+ * owners and each is created by the operator with `pnpm owner:create` on their own machine.
  */
 import { z } from "zod";
 import { normalizePhone } from "@/domain/phone";
@@ -18,25 +21,16 @@ import {
   signAccessToken,
   verifyPassword,
 } from "../auth";
-import { createBusinessWithOwner } from "../business";
 import { audit, logChanges } from "../changelog";
 import { cols, getDb, getMongoClient, type UserDoc } from "../db";
 import { ApiError, clientIp, handle, json, readJson } from "../http";
 import { generateRecoveryCode, hashRecoveryCode, verifyRecoveryCode } from "../recovery";
-import { registerDevice, revokeDevice } from "../users";
+import { registerDevice, revokeDevice, updateUserRecord } from "../users";
 import type { Db } from "mongodb";
 
 const Id = z.string().min(1).max(64);
 const Mobile = z.string().min(10).max(15);
 const Password = z.string().min(8).max(200);
-
-/** `ALLOW_REGISTRATION`: auto (default: open until an owner exists) | true | false. */
-export async function registrationOpen(db: Db): Promise<boolean> {
-  const mode = (process.env.ALLOW_REGISTRATION ?? "auto").toLowerCase();
-  if (mode === "true") return true;
-  if (mode === "false") return false;
-  return (await cols(db).users.countDocuments({ isOwner: true }, { limit: 1 })) === 0;
-}
 
 async function sessionPayload(
   db: Db,
@@ -65,66 +59,6 @@ async function sessionPayload(
     cookie: refreshCookie(refresh),
     deviceId: device._id,
   };
-}
-
-export function status(request: Request): Promise<Response> {
-  return handle("auth/status", request, async () => {
-    const db = await getDb();
-    return json({ registrationOpen: await registrationOpen(db) });
-  });
-}
-
-const RegisterSchema = z.strictObject({
-  name: z.string().trim().min(1).max(80),
-  mobile: Mobile,
-  password: Password,
-  businessName: z.string().trim().min(1).max(120),
-  businessAddress: z.string().trim().max(300).optional(),
-  language: z.enum(["bn", "en"]).optional(),
-  deviceId: Id,
-  deviceLabel: z.string().max(80).optional(),
-});
-
-/** First-run owner registration: business + owner + recovery code; signs the device in. */
-export function register(request: Request): Promise<Response> {
-  return handle("auth/register", request, async () => {
-    const body = RegisterSchema.parse(await readJson(request));
-    const mobile = normalizePhone(body.mobile);
-    if (!mobile) throw new ApiError(400, "BAD_REQUEST", "mobile");
-    const db = await getDb();
-    const mode = (process.env.ALLOW_REGISTRATION ?? "auto").toLowerCase();
-    if (!(await registrationOpen(db))) throw new ApiError(403, "REGISTRATION_CLOSED");
-    if (await cols(db).users.findOne({ phone: mobile })) throw new ApiError(409, "MOBILE_TAKEN");
-    // Two people registering at the same moment: only the first gets the deployment (auto mode).
-    if (mode === "auto") {
-      try {
-        await db
-          .collection<{ _id: string; at: Date }>("locks")
-          .insertOne({ _id: "owner-registration", at: new Date() });
-      } catch {
-        throw new ApiError(403, "REGISTRATION_CLOSED");
-      }
-    }
-    const code = generateRecoveryCode();
-    const { owner, business } = await createBusinessWithOwner(db, {
-      ownerName: body.name,
-      mobile,
-      password: body.password,
-      businessName: body.businessName,
-      ...(body.businessAddress ? { businessAddress: body.businessAddress } : {}),
-      recoveryCodeHash: await hashRecoveryCode(code),
-      ...(body.language ? { language: body.language } : {}),
-    });
-    const s = await sessionPayload(db, request, owner, body.deviceId, body.deviceLabel ?? "");
-    await audit(db, undefined, {
-      userId: owner._id,
-      deviceId: s.deviceId,
-      entity: "business",
-      entityId: business._id,
-      action: "register",
-    });
-    return json({ ...s.body, recoveryCode: code }, { headers: { "Set-Cookie": s.cookie } });
-  });
 }
 
 const RecoverSchema = z.strictObject({
@@ -157,14 +91,13 @@ export function recover(request: Request): Promise<Response> {
     const code = generateRecoveryCode();
     const passwordHash = await hashPassword(body.newPassword);
     const recoveryCodeHash = await hashRecoveryCode(code);
-    const now = new Date().toISOString();
-    await cols(db).users.updateOne(
-      { _id: user._id },
-      { $set: { passwordHash, recoveryCodeHash, updatedAt: now } },
-    );
+    // The owner chose this password, so an operator's "must change" flag is satisfied too.
+    const fresh = await updateUserRecord(db, user._id, () => ({
+      set: { passwordHash, recoveryCodeHash, passwordChangedAt: new Date().toISOString() },
+      unset: ["mustChangePassword"],
+    }));
     // Every other session must sign in again with the new password.
     await cols(db).refreshTokens.deleteMany({ userId: user._id });
-    const fresh = (await cols(db).users.findOne({ _id: user._id }))!;
     const s = await sessionPayload(db, request, fresh, body.deviceId, body.deviceLabel ?? "");
     await audit(db, undefined, {
       userId: user._id,

@@ -48,6 +48,7 @@ import {
   type Payment,
   type StockMoveV2,
 } from "@/domain/v2/schemas";
+import { ownerIdOfGodown } from "./business";
 import { logChanges, type ChangeEntry } from "./changelog";
 import { toDbLine, toDbMove } from "./convert";
 import { cols, getMongoClient } from "./db";
@@ -506,6 +507,8 @@ export async function fixMillDirection(db: Db, opts: FixOptions): Promise<FixRep
     .find(opts.godownIds ? { _id: { $in: opts.godownIds } } : {})
     .toArray();
   for (const g of godowns) {
+    // Each Gola's edits are recorded under ITS business's owner (D57: many owners, one database).
+    const actorId = (await ownerIdOfGodown(db, g._id)) ?? opts.actorId;
     const vouchers = (await k.vouchers.find({ godownId: g._id }).toArray()) as unknown as Doc[];
     const parties = await k.parties.find({ godownId: g._id }).toArray();
     const millIds = new Set(
@@ -526,7 +529,7 @@ export async function fixMillDirection(db: Db, opts: FixOptions): Promise<FixRep
       {
         godownId: g._id,
         godownCode: g.code,
-        actorId: opts.actorId,
+        actorId,
         deviceId: `fix-mill-${nowIso.slice(0, 10)}`,
         today: opts.today,
         nowIso,
@@ -569,7 +572,7 @@ export async function fixMillDirection(db: Db, opts: FixOptions): Promise<FixRep
           ? {
               category: {
                 businessId: g.businessId as string,
-                actorId: opts.actorId,
+                actorId,
                 nowIso,
               },
             }

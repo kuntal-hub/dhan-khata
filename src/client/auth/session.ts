@@ -87,7 +87,7 @@ export async function assertNoPendingOfOtherUser(
 }
 
 /**
- * Sign this device in with a server auth response (login, registration, recovery). A different
+ * Sign this device in with a server auth response (login, recovery). A different
  * user than before gets a clean device: the previous user's business data (another business, or
  * a database that was reset) must never show up or be synced under the new user.
  */
@@ -184,6 +184,9 @@ async function wipeLocalData(): Promise<void> {
       META.lastSyncAt,
       META.business,
       "integrity:quick", // QUICK_INTEGRITY_KEY in client/diagnostics (per-business result)
+      // The previous user's unsent setting changes must never be sent for the new user (D57).
+      META.prefsPending,
+      META.prefsSeen,
     ]) {
       await deleteMeta(key);
     }

@@ -26,7 +26,9 @@ export function useAfterSignIn() {
       void requestPersistentStorage();
       const g = await restoreActiveGodown();
       if (g) dispatch(actions.activeGodown.godownSelected(g));
-      router.replace((await hasPin()) ? "/" : "/unlock");
+      // A password the operator shared must be replaced before anything else (D57).
+      if (session.user.mustChangePassword) router.replace("/change-password");
+      else router.replace((await hasPin()) ? "/" : "/unlock");
     },
     [dispatch, router],
   );

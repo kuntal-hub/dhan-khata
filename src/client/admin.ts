@@ -13,6 +13,7 @@ import {
   type NegativePosition,
 } from "@/domain/integrity";
 import type { Device, GodownRole, User } from "@/domain/schemas";
+import { changePassword } from "./auth/password";
 import { authedCall } from "./auth/session";
 import { db } from "./db/dexie";
 import { META, setMeta } from "./db/meta";
@@ -75,14 +76,8 @@ export const clientErrorsOnline = () =>
 export const compactOnline = () =>
   authedCall<{ changelog: number; appliedOps: number }>("/api/admin/compact", { body: {} });
 
-export const savePrefsOnline = (prefs: {
-  language: "bn" | "en";
-  digits: "bn" | "en";
-  name?: string;
-}) => authedCall("/api/me/prefs", { body: prefs });
-
 export const changePasswordOnline = (current: string, next: string) =>
-  authedCall("/api/me/password", { body: { current, next } });
+  changePassword(next, current);
 
 /** Owner: full backup JSON (one godown or all) — returns the text to download. */
 export async function backupOnline(godownId?: string): Promise<string> {

@@ -5,7 +5,7 @@ There are two kinds of backup. Use the matching restore path.
 | Backup | Made by | Restore with |
 |---|---|---|
 | **Nightly archive** `client-a-YYYY-MM-DD.archive.gz.age` | GitHub Actions `nightly-backup.yml` (`mongodump`, encrypted with `age`) | `mongorestore` (exact copy of the whole database) |
-| **In-app full backup** `dhan-khata-backup-<all\|CODE>-YYYY-MM-DD.json` | Owner → Settings → Backup & export | `pnpm restore --file=…`, or Settings → Backup → Restore (empty database only) |
+| **In-app full backup** `dhan-khata-backup-<all\|CODE>-YYYY-MM-DD.json` | Owner → Settings → Backup & export | `pnpm restore --file=… [--owner-phone=…]`, or Settings → Backup → Restore (owner with no godown yet) |
 
 Always restore into a **new, empty** database first, check it, then point the app at it.
 
@@ -27,14 +27,18 @@ Always restore into a **new, empty** database first, check it, then point the ap
 The JSON holds godowns, masters, vouchers, reminders, day status and transfers. Ledger lines and
 stock moves are **rebuilt** by re-posting every voucher, so the totals are identical to the source.
 
-- CLI (any machine with the repo and Node 24): put the target `MONGODB_URI` in `.env.local`, then
-  `pnpm restore --file=dhan-khata-backup-all-2026-11-24.json [--db=dhankhata]`
-- In the app: seed the owner on the new deployment (`pnpm seed …`, no godown) and log in. The
-  first-run screen offers *Start from an earlier backup*; Settings → Backup & export →
-  *Restore from a backup* does the same.
+- CLI, whole deployment (any machine with the repo and Node 24): put the target `MONGODB_URI` in
+  `.env.local`, then `pnpm restore --file=dhan-khata-backup-all-2026-11-24.json [--db=dhankhata]`.
+  Refuses when the database has any godown.
+- CLI, one owner on a shared deployment (D57): create the owner first (`pnpm owner:create …
+  --apply`, no godown), then `pnpm restore --file=… --owner-phone=98xxxxxxxx`. Everything goes into
+  that owner's business; no other business is touched. Refuses when that owner already has a
+  godown (`not-empty`) or when the backup's records already exist in the database, e.g. the source
+  business is still there (`ids-exist`; nothing is written).
+- In the app: the owner logs in (still without a godown); Settings → Backup & export →
+  *Restore from a backup* restores into their own business, with the same rules.
 
-Both refuse when the database already has a godown (`BAD_REQUEST: not-empty`). Users are **not**
-part of the JSON backup: re-create staff in Settings → Users & devices after a restore.
+Users are **not** part of the JSON backup: re-create staff after a restore.
 
 ## Test restore (Definition of Done §19.3)
 

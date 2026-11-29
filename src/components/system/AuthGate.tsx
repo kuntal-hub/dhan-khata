@@ -3,7 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useEffect, type ReactNode } from "react";
 import { ShieldOff } from "lucide-react";
-import { useBootstrapped } from "@/client/hooks";
+import { useBootstrapped, useSessionMeta } from "@/client/hooks";
 import { useT } from "@/i18n/I18nProvider";
 import { useAppSelector } from "@/store";
 import { BootstrapScreen } from "./BootstrapScreen";
@@ -11,18 +11,22 @@ import { Splash } from "./Splash";
 
 /**
  * App pages render only for an unlocked session whose first download (bootstrap) finished.
- * Not logged in → /login; session but locked → /unlock (PIN, works offline).
+ * Not logged in → /login; session but locked → /unlock (PIN, works offline); a password the
+ * operator shared and the user hasn't replaced yet → /change-password (D57).
  */
 export function AuthGate({ children }: { children: ReactNode }) {
   const t = useT();
   const router = useRouter();
   const status = useAppSelector((s) => s.session.status);
   const bootstrapped = useBootstrapped();
+  const session = useSessionMeta();
+  const mustChangePassword = session?.user.mustChangePassword === true;
 
   useEffect(() => {
     if (status === "anonymous") router.replace("/login");
     else if (status === "locked") router.replace("/unlock");
-  }, [status, router]);
+    else if (status === "active" && mustChangePassword) router.replace("/change-password");
+  }, [status, mustChangePassword, router]);
 
   if (status === "revoked") {
     return (
@@ -33,7 +37,8 @@ export function AuthGate({ children }: { children: ReactNode }) {
       </main>
     );
   }
-  if (status !== "active" || bootstrapped === undefined)
+  // `session` undefined = still reading the device (an active status always has one).
+  if (status !== "active" || bootstrapped === undefined || !session || mustChangePassword)
     return <Splash label={t("common.loading")} />;
   if (!bootstrapped) return <BootstrapScreen />;
   return <>{children}</>;

@@ -83,8 +83,16 @@ export interface AuthContext {
   device: Device;
 }
 
-/** Verify the bearer token, the user (active) and the device (registered to them, not revoked). */
-export async function authenticate(db: Db, request: Request): Promise<AuthContext> {
+/**
+ * Verify the bearer token, the user (active) and the device (registered to them, not revoked).
+ * An account the operator created or reset (`mustChangePassword`) can do nothing but change its
+ * password (`allowPasswordChange`, only the password route): no data in, no data out (D57).
+ */
+export async function authenticate(
+  db: Db,
+  request: Request,
+  opts: { allowPasswordChange?: boolean } = {},
+): Promise<AuthContext> {
   const header = request.headers.get("authorization") ?? "";
   const m = /^Bearer\s+(.+)$/i.exec(header);
   if (!m) throw new ApiError(401, "UNAUTHORIZED");
@@ -99,6 +107,9 @@ export async function authenticate(db: Db, request: Request): Promise<AuthContex
   if (device.revokedAt) throw new ApiError(401, "DEVICE_REVOKED");
   if (!user.active) throw new ApiError(403, "USER_INACTIVE");
   assertMigrated(user);
+  if (user.mustChangePassword && !opts.allowPasswordChange) {
+    throw new ApiError(403, "PASSWORD_CHANGE_REQUIRED");
+  }
   return { user, device };
 }
 

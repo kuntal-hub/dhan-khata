@@ -48,7 +48,7 @@ The configured Atlas database (`MONGODB_DB=dhankhata`) holds **demo-seed data on
 | § | Requirement | Status | Files | Planned change | Phase |
 |---|---|---|---|---|---|
 | 2.1 | Business entity (profile, logo) + `businessId` on docs | done | — | `Business` doc; `businessId` on all docs; server checks | 2–3 |
-| 2.2 | Registration while no owner; `REGISTRATION_CLOSED`; `ALLOW_REGISTRATION` | done | `scripts/seed.ts` only | `/api/auth/register`, `/register` screen, env flag | 3 |
+| 2.2 | Registration while no owner; `REGISTRATION_CLOSED`; `ALLOW_REGISTRATION` | superseded (D57) | `scripts/seed.ts` only | Removed: owners are created by the operator (`pnpm owner:create`) and must replace the shared password at first login | 3, D57 |
 | 2.2 | Recovery code (shown once, hashed) | done | — | generate/hash/verify/regenerate | 3 |
 | 2.2 | Login with show/hide, rate-limited | done | `(auth)/login`, `server/auth.ts` (rate limit done) | Show/hide toggle, new design | 3 |
 | 2.2 | Forgot password + `pnpm admin:reset-password` | done | — | `/forgot` + `/api/auth/recover` + CLI | 3 |
@@ -150,7 +150,7 @@ The configured Atlas database (`MONGODB_DB=dhankhata`) holds **demo-seed data on
 | 17 | Offline-first sync, conflicts never merged for money, **op groups** | done | `client/sync/*`, `applyOp.ts` (one op per tx) | Op groups applied in one Mongo transaction | 2 |
 | 18 | Manifest name, shortcuts (নতুন কেনা, নতুন বিক্রি, খরচ, ক্যাশবই), icons | done | `manifest.ts` | Update | 4 |
 | 19 | Security (argon2id, rate limits, recovery rate limit, audit incl. password reset/export) | done (Phase 3; `DATA_NOT_MIGRATED` guard) | `server/auth.ts` | Recovery rate limit + audit actions | 3 |
-| 20 | Ops: env `ALLOW_REGISTRATION`, `NEXT_PUBLIC_APP_NAME=Dhan Gola` | done | `.env.example` | Add | 3–4 |
+| 20 | Ops: env `NEXT_PUBLIC_APP_NAME=Dhan Gola` (`ALLOW_REGISTRATION` removed, D57) | done | `.env.example` | Add | 3–4 |
 
 ### §21 Acceptance tests
 | Test | Status | Planned |

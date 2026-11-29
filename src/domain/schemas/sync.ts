@@ -104,6 +104,18 @@ export interface PushOpResult {
   moves?: StockMove[];
   /** Field names kept from the server on a master merge (the loser is in `conflicts`). */
   conflictFields?: string[];
+  /**
+   * Rejected: the server's CURRENT copy of the entity (`doc: null` = the server has none), so
+   * the device can put itself back in line with the server when the user discards the op. Only
+   * sent for a Gola the user may read; never for FORBIDDEN-type rejections.
+   */
+  server?: ServerVersion;
+}
+
+export interface ServerVersion {
+  doc: unknown;
+  lines?: LedgerLine[];
+  moves?: StockMove[];
 }
 
 export interface PushResponse {
@@ -152,9 +164,10 @@ export type ApiErrorCode =
   | "REFRESH_INVALID"
   | "REFRESH_REUSED"
   | "DEVICE_MISMATCH"
-  | "REGISTRATION_CLOSED"
   | "RECOVERY_INVALID"
   | "MOBILE_TAKEN"
+  | "PASSWORD_CHANGE_REQUIRED"
+  | "PASSWORD_SAME"
   | "SERVER_ERROR";
 
 export const LoginRequestSchema = z.strictObject({

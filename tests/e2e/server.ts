@@ -8,6 +8,8 @@ import { MongoMemoryReplSet } from "mongodb-memory-server";
 
 export const E2E_PORT = Number(process.env.E2E_PORT ?? 3100);
 export const E2E_OWNER = { phone: "9830012345", password: "e2e-owner-pass", name: "E2E Owner" };
+/** An owner made with `pnpm owner:create` (D57): must replace the shared password first. */
+export const E2E_NEW_OWNER = { phone: "9830012399", password: "shared-by-op", name: "New Owner" };
 
 async function main() {
   const replSet = await MongoMemoryReplSet.create({
@@ -37,6 +39,14 @@ async function main() {
   });
   await createGodown(db, owner, { name: "Rampur", code: "RP" });
   await createGodown(db, owner, { name: "Sonapur", code: "SP" });
+  const { createOwner } = await import("@/server/provision");
+  await createOwner(db, {
+    phone: E2E_NEW_OWNER.phone,
+    name: E2E_NEW_OWNER.name,
+    businessName: "New Owner Traders",
+    password: E2E_NEW_OWNER.password,
+    godown: { name: "Rampur", code: "RP" }, // same code as the first owner: codes are per business
+  });
   await closeMongo();
 
   const require = createRequire(import.meta.url);

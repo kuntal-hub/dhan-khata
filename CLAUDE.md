@@ -56,11 +56,14 @@ Keep this list up to date.
 - `pnpm test`: Vitest (unit + property). Component tests opt in with `// @vitest-environment jsdom`.
 - `pnpm format` / `pnpm format:check`: Prettier
 - `pnpm test:e2e`: Playwright suite: cold-offline + §13 acceptance, full daily flow bn/en, trade flow, dashboard, two-godown, visual snapshots at 360 px (run `pnpm build` first; boots an in-memory MongoDB + `next start` on :3100 via `tests/e2e/server.ts`). Visual baselines live in `tests/e2e/visual.spec.ts-snapshots/` (per platform; a missing one is written, not failed). After an intended UI change, delete them and re-run.
-- `pnpm seed --owner-phone=… --owner-name=… [--owner-password=…] [--godown-name=… --godown-code=…]`: first-run seed (reads `.env`/`.env.local`)
+- `pnpm owner:create --phone=… --name=… [--business=… --address=… --language=bn|en --password=… --godown-name=… --godown-code=… --db=…] [--apply]`: create a new owner / business (D57; dry run without `--apply`; prints a temporary password the owner must replace at first login). The ONLY way to create an owner.
+- `pnpm owner:list [--db=…]`: businesses on the database (read-only)
+- `pnpm admin:reset-password --mobile=…`: temporary password + new recovery code, signs out every session, forces a password change
+- `pnpm seed --owner-phone=… --owner-name=… [--owner-password=…] [--godown-name=… --godown-code=…]`: local development seed only (no forced password change)
 - `pnpm icons`: regenerate PWA icons in `public/icons`
 - `pnpm check:bundle`: Home route JS size (gzipped) after `pnpm build`; `node scripts/bundle-size.mjs --why` marks the libraries per chunk
 - `pnpm lighthouse`: Lighthouse mobile audit of Home, logged in (after `pnpm build`; boots the e2e server). Fails below Performance 85 or when Chrome reports the app not installable
-- `pnpm restore --file=backup.json [--db=…]`: restore an in-app JSON backup into an EMPTY database (`docs/RESTORE.md`)
+- `pnpm restore --file=backup.json [--owner-phone=…] [--db=…]`: restore an in-app JSON backup into an EMPTY database, or with `--owner-phone` into that owner's business (no Gola yet) (`docs/RESTORE.md`)
 - `pnpm fix:due-dates [--apply] [--db=…] [--godown=…]`: one-off D54 repair, copies due dates set on the old reminders tab onto their deals (dry run by default)
 - `pnpm fix:mill-direction [--apply] [--db=…] [--godown=…] [--decisions=…]`: one-off v2.1 repair of mill data (dry run by default; run on a copy first)
 
@@ -118,6 +121,15 @@ Keep this list up to date.
 - `Purchase.vehicleFare` (owner party with role `TRANSPORTER`, vehicle kind, amount, note) posts Dr PARTY:farmer / Cr PARTY:owner; purchase value and stock unchanged; never an expense. `billsOf(purchase)[0]` is the farmer's bill (total − fare); a second `VEHICLE_FARE` bill (`vehicleFareSourceId` = `${id}:fare`) is the owner's. Filter a purchase's payments by `source.id` to keep farmer and fare payments apart.
 - Repo `repo/fares.ts`: `saveVehicleOwner` (no duplicates, `DUPLICATE_PARTY`), `adoptVehicleOwner`, `importVehicleOwner` (copy from another Gola), `farePaymentItem` (paid now, `extra` of `saveBillWithInitialPayment`), `payVehicleOwner` (FIFO, never over); `voidDocs` reverses a grouped payment. Edit guard `fareBillChanged` (device + server). Reads `queries/fares.ts`; other Golas only via `queries/consolidated/vehicleOwners.ts`. UI `components/fares/*`, page `/purchase/vehicle-owner`, tab `fares`.
 
+## Key building blocks (multi-owner, D57)
+- One deployment, many independent owners (businesses). **Every server read or write an owner can trigger must stay inside `user.businessId`**: Golas via `godownIdsFor`, users via `businessUserIds` / `userOfBusiness` (`server/admin.ts`); another business's record = `NOT_FOUND`. Unique indexes are per business (`{businessId, code}`, `{businessId, number}`); app settings are `appSettings._id = businessId` (`getAppSettings(db, businessId)`).
+- Owners are created only by `server/provision.ts` (`createOwner`, `planOwner`, `temporaryPassword`) from `scripts/create-owner.ts`. Never call `createBusinessWithOwner` / `createOwner` from `src/app`, `src/server/routes` or `src/client` (`tests/unit/no-public-signup.test.ts`).
+- `mustChangePassword`: `authenticate(db, req)` refuses with `PASSWORD_CHANGE_REQUIRED` unless `{ allowPasswordChange: true }` (only `/api/me/password`). Client: `/change-password` page, `client/auth/password.changePassword`, `AuthGate` + `useAfterSignIn` route there, the sync engine waits.
+- Change a user record with `updateUserRecord` (`server/users.ts`: new rev + changelog, so every device of that user pulls it).
+- Synced settings: `domain/userPrefs` (no zod: start-up path; wire schema in `userPrefsSchema.ts`), server `setMyPrefs`, client `client/prefs.recordPrefChange` → `sync/prefs.flushPrefs` (in the engine) → `PrefsFollower`. Screens change settings with `useUserPrefs()` (`components/system/userPrefs`), never raw `setLang` / `setTheme`. A new user-level setting = add it to `PREF_KEYS` / `PREF_VALUES` + the user schema.
+- Rejected push ops carry `server` (the server's current copy); `discardOp` adopts it.
+- Startup migration `migrateMultiOwner` (`server/db.ts`, after `ensureIndexes`): additive and idempotent only.
+
 ## Key building blocks (v2 Phase 12)
 - Header: `layout/HeaderTools` (search → `/search`, bell → due reminders), loaded lazily. Settings `/settings` (theme, links, Excel export, JSON backup, integrity check incl. `negativePositions`).
 - Tests that guard the whole app: `tests/e2e/acceptance.spec.ts` (Tests 7, 8, 11: every tab of every section at 360 / 768 / 1280 px with no horizontal scroll), `tests/repo/edit-reversal.test.ts` (Test 10), `tests/unit/i18n*.test.ts` (key + placeholder parity, no unused keys). A new tab must fit 360 px (`min-w-0` on flexible flex children).
@@ -138,7 +150,7 @@ Keep this list up to date.
 - Charts: `components/charts/Donut` (SVG, legend + exact amounts), `LazyTrendChart` / `LazyBarsChart` from `components/charts/lazy` (recharts, lazy). Colours `var(--chart-1…8)` in fixed order (validated for colour blindness); keep an entity's colour stable, never by rank. Dashboard trend data: `golaTrend` / `trendFor`.
 
 ## Key building blocks (QA pass, 2026-11-26)
-- Sign-in: login, register and recover all go through `signInWith` (`client/auth/session.ts`); a different user gets a wiped device and no PIN.
+- Sign-in: login and recover go through `signInWith` (`client/auth/session.ts`); a different user gets a wiped device and no PIN.
 - Sheets + history: `client/ui/backStack.ts` defers a push while a release's `history.back()` is in flight (never call `history.pushState` for sheets yourself).
 - Forms: `FormShell` scrolls the first new `role="alert"` into view after Save, so give every form warning / error `role="alert"`.
 - Display helpers: `displayVehicleNumber` (domain/vehicleNumber) for any vehicle shown; `docTitle` / `docAmountPaise` (components/entry/docLabel) for mixed lists; `t()` localises every numeric placeholder; report columns that must not be summed take `noTotal`.

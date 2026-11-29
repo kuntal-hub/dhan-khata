@@ -4,14 +4,15 @@
  * rejections), paused while re-login is required. Online = a successful `/api/health`.
  */
 import { db } from "../db/dexie";
-import { META, getMeta } from "../db/meta";
+import { META, getMeta, getSession } from "../db/meta";
 import { isReauthError, isRevokedError, onAuthEvent } from "../auth/session";
 import { withSyncLock } from "./locks";
+import { flushPrefs } from "./prefs";
 import { pullAll, type PullProgress } from "./pull";
 import { pushOnce, resetSending } from "./push";
 import { replayLegacyV1 } from "./legacy";
 import { quickIntegrity, uploadClientErrors } from "../diagnostics";
-import { NetworkError, apiCall } from "./transport";
+import { ApiCallError, NetworkError, apiCall } from "./transport";
 
 export interface SyncStatus {
   online: boolean;
@@ -135,6 +136,12 @@ export class SyncEngine {
       clearTimeout(this.retryTimer);
       this.retryTimer = null;
     }
+    // The operator's temporary password must be replaced first (D57): the server refuses every
+    // sync call until then. Wait quietly; changing the password starts a sync.
+    if ((await getSession())?.user.mustChangePassword) {
+      await this.refreshCounts();
+      return;
+    }
     if (!(await this.checkOnline())) {
       await this.refreshCounts();
       return;
@@ -147,6 +154,8 @@ export class SyncEngine {
           const r = await pushOnce();
           if (r.sent === 0 || !r.more) break;
         }
+        // Settings changed on this device go to the user's other devices (D57).
+        await flushPrefs();
         await pullAll(opts.onProgress);
         // Unsynced v1 work held by the Dexie v4 upgrade goes out again as v2 operations.
         if (await replayLegacyV1()) {
@@ -164,7 +173,10 @@ export class SyncEngine {
     } catch (e) {
       if (isRevokedError(e)) this.set({ deviceRevoked: true, lastError: "DEVICE_REVOKED" });
       else if (isReauthError(e)) this.set({ authRequired: true, lastError: "REAUTH" });
-      else {
+      else if (e instanceof ApiCallError && e.code === "PASSWORD_CHANGE_REQUIRED") {
+        // Set by the operator meanwhile: the next sign-in asks for a new password. No retries.
+        this.set({ lastError: e.code });
+      } else {
         if (e instanceof NetworkError) this.set({ online: false });
         this.set({ lastError: e instanceof Error ? e.message : "SYNC_FAILED" });
         this.scheduleRetry();

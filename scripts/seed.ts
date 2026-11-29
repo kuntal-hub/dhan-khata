@@ -1,4 +1,7 @@
 /**
+ * Local development seed. For a real client use `pnpm owner:create` (D57): it makes the owner
+ * replace the shared password at the first login; this seed does not.
+ *
  * First-run seed (spec §18.3):
  *   pnpm seed --owner-phone=98300xxxxx --owner-name="Name" [--owner-password=…]
  *             [--business-name=…] [--godown-name=Rampur --godown-code=RP]

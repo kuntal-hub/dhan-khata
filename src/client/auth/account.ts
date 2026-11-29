@@ -1,41 +1,12 @@
 /**
- * Account calls (requirement_v2 §2.2): registration (first owner), forgot password with the
- * recovery code, recovery-code regeneration, business profile, sessions, empty-Gola delete.
- * Registration and recovery sign this device in, like login.
+ * Account calls (requirement_v2 §2.2): forgot password with the recovery code, recovery-code
+ * regeneration, business profile, sessions, empty-Gola delete. Recovery signs this device in,
+ * like login. There is no sign-up: owners are created by the operator (D57).
  */
 import type { Business } from "@/domain/schemas";
 import { META, getOrCreateDeviceId, getSession, setMeta, type SessionMeta } from "../db/meta";
 import { apiCall } from "../sync/transport";
-import { assertNoPendingOfOtherUser, authedCall, signInWith, type AuthResponse } from "./session";
-
-export async function registrationStatus(): Promise<{ registrationOpen: boolean }> {
-  return apiCall<{ registrationOpen: boolean }>("/api/auth/status");
-}
-
-export interface RegisterInput {
-  name: string;
-  mobile: string;
-  password: string;
-  businessName: string;
-  businessAddress?: string;
-  language?: "bn" | "en";
-  deviceLabel?: string;
-}
-
-/** Register the first owner. Returns the session and the recovery code (show it ONCE). */
-export async function register(
-  input: RegisterInput,
-): Promise<{ session: SessionMeta; recoveryCode: string }> {
-  const deviceId = await getOrCreateDeviceId();
-  const prev = await getSession();
-  // A new owner is always a different user: check before the business is created.
-  await assertNoPendingOfOtherUser(prev);
-  const res = await apiCall<AuthResponse & { recoveryCode: string }>("/api/auth/register", {
-    body: { ...input, deviceId },
-  });
-  const session = await signInWith(res, prev);
-  return { session, recoveryCode: res.recoveryCode };
-}
+import { authedCall, signInWith, type AuthResponse } from "./session";
 
 /** Forgot password: mobile + recovery code + new password. Returns the NEW recovery code. */
 export async function recoverPassword(input: {

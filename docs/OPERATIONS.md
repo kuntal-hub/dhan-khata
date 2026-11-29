@@ -1,7 +1,10 @@
 # Operations — per-client setup and running (spec §17–18)
 
-One codebase, **one deployment per client**: its own Netlify site, its own Atlas project, its own
-users and data. Deploy every client on each release (same git tag).
+One codebase. **One deployment can serve many owners** (D57): each owner is an independent
+business with its own Golas, records, staff and settings, fully separated from the others. Small
+clients are simply added as owners to the shared deployment (§4); a client who wants (and pays
+for) their own site still gets one with the steps below. Deploy every site on each release (same
+git tag).
 
 ## 1. MongoDB Atlas (free M0, region Mumbai `ap-south-1`)
 1. New Atlas **project** per client (e.g. `dhan-khata-client-a`) → create a free **M0** cluster in
@@ -35,16 +38,28 @@ Changing VAPID keys means each phone must turn phone reminders on again.
 3. Optional custom domain. HTTPS is automatic.
 4. Open `https://<site>/api/health` → `{"ok":true}`.
 
-## 4. First owner (seed)
-On your machine, with that client's `MONGODB_URI` in `.env.local`:
+## 4. Adding an owner (a new client on a deployment)
+There is no sign-up page and no public way to create an owner: only you create owners, from your
+own machine, with that deployment's `MONGODB_URI` / `MONGODB_DB` in `.env.local`.
 ```
-pnpm seed --owner-phone=98xxxxxxxx --owner-name="Owner name"            # prints a one-time password
-# or also create the first godown:
-pnpm seed --owner-phone=… --owner-name=… --godown-name=Rampur --godown-code=RP
+pnpm owner:create --phone=98xxxxxxxx --name="Owner name" --business="Business name"
+# optional: --address="…" --language=bn|en --godown-name=Rampur --godown-code=RP --password=…
+# → dry run: checks the number and the Gola code, writes nothing; it prints the target database
+pnpm owner:create … --apply        # creates the owner and prints the mobile + temporary password
+pnpm owner:list                    # every business on this database (read-only)
 ```
-Without `--godown-*`, the owner's first login opens the **first-run wizard** (language → name →
-first godown with opening balances → invite staff). The wizard can also restore a backup.
-
+- A mobile number can have only one account on a deployment (owner or staff); the script refuses
+  a number already in use.
+- Share the mobile number and the printed password with the owner. At the first login the app
+  asks them to choose their own password (it can't open anything before that), then a PIN.
+- Without `--godown-*` the owner creates their first Gola in the app. Gola codes only need to be
+  unique within one business.
+- The owner gets no recovery code from the script: they can make one in Profile. If they are
+  locked out: `pnpm admin:reset-password --mobile=…` (temporary password + new recovery code,
+  every session signed out, must change it again at the next login).
+- Moving a client from their own deployment to the shared one: create the owner (without a Gola),
+  then `pnpm restore --file=<their full backup>.json --owner-phone=<their mobile>` (see
+  `docs/RESTORE.md`). `pnpm seed` is for local development only.
 ## 5. GitHub Actions (repository → Settings → Secrets and variables → Actions)
 Per client (suffix `CLIENT_A`, `CLIENT_B`, … — add a matrix entry in each workflow):
 
@@ -99,6 +114,20 @@ purchase / sale / mill dispatch. After deploying D54 (which reads due dates from
 2. `pnpm fix:due-dates --apply`: copies the dates onto the deals (only `dueDate`; no money, stock or
    revision change; audited). Phones get them on their next sync.
 3. Run the dry run again: nothing left to change. (`--db=<copy>` / `--godown=<id>` as in §6a.)
+
+## 6c. Multi-owner upgrade (D57, once per existing deployment)
+Nothing to run by hand. Existing data is kept as it is; the server upgrades itself at its first
+start on the new version:
+- the deployment-wide unique indexes on Gola code and voucher number are replaced by per-business
+  ones (the new ones are built first; dropping an index never changes a document);
+- the old app settings (digest hour, default language) are copied to the existing business.
+The existing owner and staff keep logging in as before (no password prompt). Order:
+1. Take a backup (Settings → full backup, and the nightly `mongodump`).
+2. Deploy the new version and open `/api/health` once (the first request runs the upgrade).
+3. Only then create new owners with `pnpm owner:create` (§4). Running the script against the
+   database also runs the same upgrade, so doing it before deploying is harmless, but deploy first.
+4. Check: `pnpm owner:list` shows the existing business with its Golas and record count.
+Removed: the `ALLOW_REGISTRATION` variable (delete it from the site's environment; it is ignored).
 
 ## 7. Year close and archival (spec §17.4)
 1. Owner → Settings → Backup & export → **Download full backup (All godowns)**; keep the file

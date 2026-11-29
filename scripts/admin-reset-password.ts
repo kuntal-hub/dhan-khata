@@ -1,17 +1,18 @@
 /**
- * Developer fallback for a locked-out owner (requirement_v2 §2.2):
+ * Operator fallback for a locked-out user (requirement_v2 §2.2):
  *   pnpm admin:reset-password --mobile=98300xxxxx
  * Sets a random temporary password and a NEW recovery code (both printed once), and signs out
- * every session. The owner logs in with the temporary password and changes it in Profile.
- * Reads `.env` / `.env.local`.
+ * every session. The user logs in with the temporary password and the app makes them choose
+ * their own before anything else (D57). Touches only that one account. Reads `.env` / `.env.local`.
  */
 import { existsSync } from "node:fs";
-import { randomBytes } from "node:crypto";
 import { normalizePhone } from "@/domain/phone";
 import { hashPassword } from "@/server/auth";
 import { audit } from "@/server/changelog";
 import { closeMongo, cols, getDb } from "@/server/db";
+import { temporaryPassword } from "@/server/provision";
 import { generateRecoveryCode, hashRecoveryCode } from "@/server/recovery";
+import { updateUserRecord } from "@/server/users";
 
 async function main() {
   for (const f of [".env", ".env.local"]) if (existsSync(f)) process.loadEnvFile(f);
@@ -28,18 +29,13 @@ async function main() {
     await closeMongo();
     process.exit(1);
   }
-  const temp = randomBytes(9).toString("base64url");
+  const temp = temporaryPassword();
   const code = generateRecoveryCode();
-  await cols(db).users.updateOne(
-    { _id: user._id },
-    {
-      $set: {
-        passwordHash: await hashPassword(temp),
-        recoveryCodeHash: await hashRecoveryCode(code),
-        updatedAt: new Date().toISOString(),
-      },
-    },
-  );
+  const passwordHash = await hashPassword(temp);
+  const recoveryCodeHash = await hashRecoveryCode(code);
+  await updateUserRecord(db, user._id, () => ({
+    set: { passwordHash, recoveryCodeHash, mustChangePassword: true },
+  }));
   await cols(db).refreshTokens.deleteMany({ userId: user._id });
   await cols(db).loginAttempts.deleteMany({
     key: { $in: [`phone:${mobile}`, `phone:recover:${mobile}`] },
@@ -55,7 +51,7 @@ async function main() {
   console.log(`Password reset for ${user.name} (${mobile}).`);
   console.log(`Temporary password (shown once): ${temp}`);
   console.log(`New recovery code (shown once):  ${code}`);
-  console.log("Every session was signed out. Ask the owner to log in and change the password.");
+  console.log("Every session was signed out. At the next login the app asks for a new password.");
   await closeMongo();
 }
 

@@ -1,13 +1,12 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import { Loader2 } from "lucide-react";
 import { AuthHeader, Field, FormError, PasswordInput, TextInput } from "@/components/auth/AuthBits";
 import { useAfterSignIn } from "@/components/auth/useAfterSignIn";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
-import { registrationStatus } from "@/client/auth/account";
 import { login } from "@/client/auth/session";
 import { errorKey } from "@/client/errors";
 import { DomainError } from "@/domain/errors";
@@ -21,17 +20,6 @@ export default function LoginPage() {
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<TKey | null>(null);
-  const [registrationOpen, setRegistrationOpen] = useState(false);
-
-  useEffect(() => {
-    let alive = true;
-    registrationStatus()
-      .then((s) => alive && setRegistrationOpen(s.registrationOpen))
-      .catch(() => alive && setRegistrationOpen(false));
-    return () => {
-      alive = false;
-    };
-  }, []);
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -103,13 +91,7 @@ export default function LoginPage() {
           </form>
         </CardContent>
       </Card>
-      {registrationOpen ? (
-        <Button asChild variant="outline" className="h-12 text-base">
-          <Link href="/register" data-testid="go-register">
-            {t("acct.noAccount")}
-          </Link>
-        </Button>
-      ) : null}
+      <p className="text-muted-foreground px-2 text-center text-sm">{t("acct.noAccountHint")}</p>
     </>
   );
 }

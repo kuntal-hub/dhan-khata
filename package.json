@@ -6,6 +6,8 @@
     "dev": "next dev",
     "build": "next build && serwist build serwist.config.mjs",
     "seed": "tsx scripts/seed.ts",
+    "owner:create": "tsx scripts/create-owner.ts",
+    "owner:list": "tsx scripts/list-owners.ts",
     "restore": "tsx scripts/restore.ts",
     "fix:mill-direction": "tsx scripts/fix-mill-direction.ts",
     "fix:due-dates": "tsx scripts/fix-due-dates.ts",

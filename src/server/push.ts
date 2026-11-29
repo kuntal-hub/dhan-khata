@@ -25,10 +25,11 @@ export function vapidPublicKey(): string | null {
   return process.env.VAPID_PUBLIC_KEY || null;
 }
 
-export async function getAppSettings(db: Db): Promise<AppSettingsDoc> {
+/** One business's app settings (defaults when none were saved). */
+export async function getAppSettings(db: Db, businessId: string): Promise<AppSettingsDoc> {
   return (
-    (await cols(db).appSettings.findOne({ _id: "app" })) ?? {
-      _id: "app",
+    (await cols(db).appSettings.findOne({ _id: businessId })) ?? {
+      _id: businessId,
       digestHour: 8,
       defaultLanguage: "bn",
       updatedAt: new Date(0).toISOString(),
@@ -134,8 +135,9 @@ export interface DigestResult {
 }
 
 /**
- * Send today's digest once per day, at or after the configured hour (IST).
- * `force` ignores the hour/once-per-day guard (tests, manual trigger).
+ * Send today's digest once per day per BUSINESS, at or after that business's configured hour
+ * (IST). `force` ignores the hour/once-per-day guard (tests, manual trigger). `skipped` is set
+ * when no business was due (the reason of the first one).
  */
 export async function sendDigest(
   db: Db,
@@ -148,20 +150,61 @@ export async function sendDigest(
       .format(now)
       .slice(0, 2),
   );
-  const settings = await getAppSettings(db);
-  if (!opts.force) {
-    if (hourIST < settings.digestHour) return { sent: 0, removed: 0, users: 0, skipped: "NOT_YET" };
-    if (settings.lastDigestDate === today) {
-      return { sent: 0, removed: 0, users: 0, skipped: "ALREADY_SENT" };
+  const k = cols(db);
+  const due: Array<{ businessId: string; settings: AppSettingsDoc }> = [];
+  let skipped: DigestResult["skipped"];
+  for (const b of await k.businesses.find({}, { projection: { _id: 1 } }).toArray()) {
+    const settings = await getAppSettings(db, b._id);
+    if (!opts.force) {
+      if (hourIST < settings.digestHour) {
+        skipped ??= "NOT_YET";
+        continue;
+      }
+      if (settings.lastDigestDate === today) {
+        skipped ??= "ALREADY_SENT";
+        continue;
+      }
     }
+    due.push({ businessId: b._id, settings });
   }
+  if (due.length === 0) return { sent: 0, removed: 0, users: 0, skipped: skipped ?? "NOT_YET" };
   const sender = opts.sender ?? defaultSender();
   if (!sender) return { sent: 0, removed: 0, users: 0, skipped: "NO_VAPID" };
+  let sent = 0;
+  let removed = 0;
+  let users = 0;
+  for (const { businessId, settings } of due) {
+    const r = await sendBusinessDigest(db, businessId, today, sender);
+    sent += r.sent;
+    removed += r.removed;
+    users += r.users;
+    await k.appSettings.updateOne(
+      { _id: businessId },
+      {
+        $set: { lastDigestDate: today, updatedAt: now.toISOString() },
+        $setOnInsert: {
+          digestHour: settings.digestHour,
+          defaultLanguage: settings.defaultLanguage,
+        },
+      },
+      { upsert: true },
+    );
+  }
+  return { sent, removed, users };
+}
+
+/** One business's digest: each of its active users with a subscription and something due. */
+async function sendBusinessDigest(
+  db: Db,
+  businessId: string,
+  today: string,
+  sender: PushSender,
+): Promise<{ sent: number; removed: number; users: number }> {
   const k = cols(db);
   let sent = 0;
   let removed = 0;
   let users = 0;
-  for (const user of await k.users.find({ active: true }).toArray()) {
+  for (const user of await k.users.find({ businessId, active: true }).toArray()) {
     const subs = await k.pushSubscriptions.find({ userId: user._id }).toArray();
     if (subs.length === 0) continue;
     const lines = await digestFor(db, user, today);
@@ -194,14 +237,6 @@ export async function sendDigest(
       }
     }
   }
-  await k.appSettings.updateOne(
-    { _id: "app" },
-    {
-      $set: { lastDigestDate: today, updatedAt: now.toISOString() },
-      $setOnInsert: { digestHour: settings.digestHour, defaultLanguage: settings.defaultLanguage },
-    },
-    { upsert: true },
-  );
   return { sent, removed, users };
 }
 
