@@ -555,6 +555,12 @@ export const bnV2 = {
     giveAdvance: "অগ্রিম দিন",
     debit: "দেওয়া",
     credit: "কেনা",
+    periodAll: "সব",
+    grouped: "একসাথে দেখান",
+    groupedHint: "একই ধান ও একই দরের কেনা এক লাইনে",
+    noneInPeriod: "এই সময়ে কোনো কেনা নেই",
+    atRate: "দর {rate}/কু.",
+    groupCount: "{count}টি কেনা",
   },
   sl: {
     newTitle: "নতুন বিক্রি · {gola}",

@@ -557,6 +557,12 @@ export const enV2 = {
     giveAdvance: "Give advance",
     debit: "Paid",
     credit: "Bought",
+    periodAll: "All",
+    grouped: "Group purchases",
+    groupedHint: "Same variety at the same rate in one row",
+    noneInPeriod: "No purchases in this period",
+    atRate: "Rate {rate}/qtl",
+    groupCount: "{count} purchases",
   },
   sl: {
     newTitle: "New sale · {gola}",

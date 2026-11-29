@@ -57,6 +57,8 @@ export interface PurchaseFilter {
   to?: string;
   status?: PayFilter | "ALL";
   varietyId?: string;
+  /** One farmer only (skips the other farmers' payment reads). */
+  partyId?: string;
   q?: string;
 }
 
@@ -79,6 +81,7 @@ export async function purchaseRows(
   const today = todayIST();
   const out: PurchaseRow[] = [];
   for (const doc of docs) {
+    if (f.partyId && doc.partyId !== f.partyId) continue;
     const pays = (await paymentsOf(doc._id)).filter((p) => p.status === "active");
     const state = stateOf(doc, pays, today)!;
     const row: PurchaseRow = {
