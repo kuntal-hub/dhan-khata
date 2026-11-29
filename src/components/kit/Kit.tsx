@@ -6,7 +6,7 @@
  * rounded-2xl, warm borders, soft shadow; money green in / red out, always with words or signs.
  */
 import Link from "next/link";
-import { useEffect, useState, type ComponentType, type ReactNode } from "react";
+import { useEffect, useState, type ComponentType, type MouseEvent, type ReactNode } from "react";
 import { ChevronRight } from "lucide-react";
 import { StaggerItem, useCountUp } from "@/components/motion/Motion";
 import { formatWeightNumber } from "@/domain/units";
@@ -218,6 +218,7 @@ export function TxnCard({
   index = 0,
   testId,
   extra,
+  onClick,
 }: {
   icon: Icon;
   tone?: Tone;
@@ -231,6 +232,8 @@ export function TxnCard({
   index?: number;
   testId?: string;
   extra?: ReactNode;
+  /** With `href`: runs on tap (may preventDefault). Without: the card is a button. */
+  onClick?: (e: MouseEvent<HTMLElement>) => void;
 }) {
   const { money } = useI18n();
   const body = (
@@ -273,9 +276,18 @@ export function TxnCard({
   return (
     <StaggerItem i={index}>
       {href ? (
-        <Link href={href} className={cls} data-testid={testId}>
+        <Link href={href} className={cls} data-testid={testId} onClick={onClick}>
           {body}
         </Link>
+      ) : onClick ? (
+        <button
+          type="button"
+          className={cn(cls, "w-full text-left")}
+          data-testid={testId}
+          onClick={onClick}
+        >
+          {body}
+        </button>
       ) : (
         <div className={cls} data-testid={testId}>
           {body}

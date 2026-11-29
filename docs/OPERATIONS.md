@@ -39,6 +39,8 @@ Changing VAPID keys means each phone must turn phone reminders on again.
 4. Open `https://<site>/api/health` → `{"ok":true}`.
 
 ## 4. Adding an owner (a new client on a deployment)
+**Step-by-step operator guide with every option and error: `docs/OWNER-CLI.md`.**
+
 There is no sign-up page and no public way to create an owner: only you create owners, from your
 own machine, with that deployment's `MONGODB_URI` / `MONGODB_DB` in `.env.local`.
 ```
