@@ -19,6 +19,8 @@ export interface CreateUserInput {
   language?: "bn" | "en";
   /** Hash of the account recovery code (owner registration / recovery). */
   recoveryCodeHash?: string;
+  /** The password was chosen by someone else (operator script): the user must replace it. */
+  mustChangePassword?: boolean;
 }
 
 export async function createUser(db: Db, input: CreateUserInput): Promise<UserDoc> {
@@ -37,6 +39,9 @@ export async function createUser(db: Db, input: CreateUserInput): Promise<UserDo
     godownAccess: input.godownAccess ?? [],
     language: input.language ?? "bn",
     digits: input.language === "en" ? "en" : "bn",
+    // Synced settings from day one (D57): every device of this user shows these.
+    prefsAt: { language: now, digits: now },
+    ...(input.mustChangePassword ? { mustChangePassword: true } : {}),
     active: true,
     createdAt: now,
     accessVersion: 0,
@@ -53,6 +58,49 @@ export async function createUser(db: Db, input: CreateUserInput): Promise<UserDo
     }),
   );
   return user;
+}
+
+/**
+ * Change fields of a user record as a new revision and publish it in the pull feed, so every
+ * device of that user receives it (password flag, synced settings, active). Returns the stored
+ * user. `build` sees the current record inside the transaction.
+ */
+export async function updateUserRecord(
+  db: Db,
+  userId: string,
+  build: (current: UserDoc) => { set?: Partial<UserDoc>; unset?: Array<keyof UserDoc> } | null,
+): Promise<UserDoc> {
+  const client = await getMongoClient();
+  let out: UserDoc | null = null;
+  await client.withSession((session) =>
+    session.withTransaction(async () => {
+      const k = cols(db);
+      const user = await k.users.findOne({ _id: userId }, { session });
+      if (!user) throw new ApiError(404, "NOT_FOUND");
+      const change = build(user);
+      if (!change) {
+        out = user;
+        return;
+      }
+      const rev = (user.rev ?? 1) + 1;
+      const updatedAt = new Date().toISOString();
+      const [serverSeq] = await logChanges(db, session, [
+        { godownId: null, entity: "user", entityId: userId, rev },
+      ]);
+      await k.users.updateOne(
+        { _id: userId },
+        {
+          $set: { ...change.set, rev, updatedAt, serverSeq: serverSeq! },
+          ...(change.unset?.length
+            ? { $unset: Object.fromEntries(change.unset.map((f) => [f, ""])) }
+            : {}),
+        },
+        { session },
+      );
+      out = await k.users.findOne({ _id: userId }, { session });
+    }),
+  );
+  return out!;
 }
 
 /** Replace a user's godown access (bumps accessVersion → devices purge/bootstrap on next pull). */

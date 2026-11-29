@@ -27,7 +27,7 @@ import {
   updateUserAccess,
   type Backup,
 } from "../admin";
-import { authenticate } from "../auth";
+import { authenticate, publicUser } from "../auth";
 import { getDb } from "../db";
 import { ApiError, handle, json, readJson } from "../http";
 import {
@@ -162,7 +162,7 @@ export function appSettings(request: Request): Promise<Response> {
     const db = await getDb();
     const auth = await authenticate(db, request);
     if (request.method === "GET") {
-      const s = await getAppSettings(db);
+      const s = await getAppSettings(db, auth.user.businessId);
       return json({ digestHour: s.digestHour, defaultLanguage: s.defaultLanguage });
     }
     await setAppSettings(db, auth.user, AppSettingsSchema.parse(await readJson(request)));
@@ -205,24 +205,32 @@ export function compact(request: Request): Promise<Response> {
 }
 
 // ── Me ──
+/** Synced settings (D57): merge this device's changes; answers with the user as stored. */
 export function myPrefs(request: Request): Promise<Response> {
   return handle("me/prefs", request, async () => {
     const db = await getDb();
     const auth = await authenticate(db, request);
-    await setMyPrefs(db, auth.user, PrefsSchema.parse(await readJson(request)));
-    return json({ ok: true });
+    const user = await setMyPrefs(db, auth.user, PrefsSchema.parse(await readJson(request)));
+    return json({ user: publicUser(user) });
   });
 }
 
+/**
+ * Change my password. The ONLY route an account with `mustChangePassword` may use; for it the
+ * current password may be left out (it just signed in with it). Answers with the user as stored.
+ */
 export function myPassword(request: Request): Promise<Response> {
   return handle("me/password", request, async () => {
     const db = await getDb();
-    const auth = await authenticate(db, request);
+    const auth = await authenticate(db, request, { allowPasswordChange: true });
     const body = z
-      .strictObject({ current: z.string().min(1).max(200), next: z.string().min(6).max(200) })
+      .strictObject({
+        current: z.string().min(1).max(200).optional(),
+        next: z.string().min(8).max(200),
+      })
       .parse(await readJson(request));
-    await changeMyPassword(db, auth.user, body.current, body.next);
-    return json({ ok: true });
+    const user = await changeMyPassword(db, auth.user, body.current, body.next, auth.device._id);
+    return json({ user: publicUser(user) });
   });
 }
 

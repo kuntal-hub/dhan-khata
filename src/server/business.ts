@@ -1,7 +1,8 @@
 /**
- * The owner's business (requirement_v2 §2.1): one per deployment. Created together with the
- * owner account (registration or the seed script); its profile (name, address, mobile, logo,
- * mon size, deductions switch) is used on receipts, invoices and reports.
+ * The owner's business (requirement_v2 §2.1). One deployment serves many independent owners
+ * (D57): each business is created together with its owner account by the operator's script
+ * (`pnpm owner:create`), never through a public endpoint. Its profile (name, address, mobile,
+ * logo, mon size, deductions switch) is used on receipts, invoices and reports.
  */
 import type { Db } from "mongodb";
 import { v7 as uuidv7 } from "uuid";
@@ -19,6 +20,8 @@ export interface NewBusinessInput {
   businessAddress?: string;
   recoveryCodeHash?: string;
   language?: "bn" | "en";
+  /** The operator chose the password: the owner must replace it at first login. */
+  mustChangePassword?: boolean;
 }
 
 export async function createBusinessWithOwner(
@@ -35,6 +38,7 @@ export async function createBusinessWithOwner(
     isOwner: true,
     ...(input.language ? { language: input.language } : {}),
     ...(input.recoveryCodeHash ? { recoveryCodeHash: input.recoveryCodeHash } : {}),
+    ...(input.mustChangePassword ? { mustChangePassword: true } : {}),
   });
   const business: Business = {
     _id: businessId,
@@ -62,4 +66,18 @@ export async function createBusinessWithOwner(
 
 export async function getBusiness(db: Db, businessId: string): Promise<Business | null> {
   return cols(db).businesses.findOne({ _id: businessId });
+}
+
+/**
+ * The owner of the business a Gola belongs to: the editor recorded by operator repairs, so a
+ * repair of one business never names another business's owner (D57).
+ */
+export async function ownerIdOfGodown(db: Db, godownId: string): Promise<string | null> {
+  const g = await cols(db).godowns.findOne({ _id: godownId }, { projection: { businessId: 1 } });
+  if (!g) return null;
+  const b = await cols(db).businesses.findOne(
+    { _id: g.businessId },
+    { projection: { ownerUserId: 1 } },
+  );
+  return b?.ownerUserId ?? null;
 }

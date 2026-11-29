@@ -23,6 +23,12 @@ export const UserSchema = z.strictObject({
   ),
   language: z.enum(["bn", "en"]),
   digits: z.enum(["bn", "en"]),
+  /** Synced settings (D57, `domain/userPrefs`): theme, and when each setting last changed. */
+  theme: z.enum(["light", "dark"]).optional(),
+  prefsAt: z.partialRecord(z.enum(["language", "digits", "theme"]), IsoTimestamp).optional(),
+  /** Set on accounts made / reset by the operator's script: the app blocks until it's changed. */
+  mustChangePassword: z.boolean().optional(),
+  passwordChangedAt: IsoTimestamp.optional(),
   active: z.boolean(),
   createdAt: IsoTimestamp,
   /** Incremented whenever godownAccess changes (pull reports `accessChanged`). */
@@ -63,6 +69,11 @@ export const OutboxOpSchema = z.strictObject({
   fields: z.array(z.string()).optional(),
   /** Conflict items: the server's version, shown side by side on the Sync screen. */
   conflict: z.unknown().optional(),
+  /**
+   * Rejected ops: the server's current copy of the entity when it was rejected (`doc: null` =
+   * not on the server). Discarding the op puts the device back in line with it.
+   */
+  server: z.unknown().optional(),
 });
 export type OutboxOp = z.infer<typeof OutboxOpSchema>;
 

@@ -20,6 +20,10 @@ export const META = {
   pendingPurge: "pendingPurge",
   bootstrapped: "bootstrapped",
   prefs: "prefs",
+  /** Setting changes made on this device, not yet confirmed by the server (D57). */
+  prefsPending: "prefsPending",
+  /** Legacy language/digits follower: the server values this device already applied. */
+  prefsSeen: "prefsSeen",
   storageNoticeShown: "storageNoticeShown",
   iosInstallShown: "iosInstallShown",
   syncLock: "syncLock",

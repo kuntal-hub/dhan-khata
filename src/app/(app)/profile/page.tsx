@@ -5,6 +5,7 @@ import { Field, FormError, PasswordInput, TextInput } from "@/components/auth/Au
 import { RecoveryCodeScreen } from "@/components/auth/RecoveryCodeScreen";
 import { PageTitle } from "@/components/shell/PageTitle";
 import { lazyToast } from "@/components/system/IdleToaster";
+import { useUserPrefs } from "@/components/system/userPrefs";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { changePasswordOnline } from "@/client/admin";
@@ -16,7 +17,8 @@ import { useI18n } from "@/i18n/I18nProvider";
 
 /** User profile (requirement_v2 §2.2): name, mobile, password, language, digits, PIN, recovery code. */
 export default function ProfilePage() {
-  const { t, lang, setLang, digits, setDigits } = useI18n();
+  const { t, lang, digits } = useI18n();
+  const { changeLanguage, changeDigits } = useUserPrefs();
   const session = useSessionMeta();
   const [newCode, setNewCode] = useState<string | null>(null);
   if (newCode)
@@ -37,7 +39,7 @@ export default function ProfilePage() {
               ["bn", t("lang.bn")],
               ["en", t("lang.en")],
             ]}
-            onChange={(v) => setLang(v as "bn" | "en")}
+            onChange={(v) => changeLanguage(v as "bn" | "en")}
           />
           <Toggle
             label={t("acct.digits")}
@@ -46,7 +48,7 @@ export default function ProfilePage() {
               ["bn", t("acct.digitsBn")],
               ["en", t("acct.digitsEn")],
             ]}
-            onChange={(v) => setDigits(v as "bn" | "en")}
+            onChange={(v) => changeDigits(v as "bn" | "en")}
           />
         </CardContent>
       </Card>

@@ -28,6 +28,7 @@ import {
   type GodownSettings,
   type PushOp,
   type PushOpResult,
+  type ServerVersion,
 } from "@/domain/schemas";
 import {
   checkRefs,
@@ -50,7 +51,7 @@ import { fareBillChanged, linkedDocIds, settlementGuard, validateLinks } from "@
 import { recomputeDoc, validateDocRules, verifyDoc } from "@/domain/v2/recompute";
 import { audit, logChanges, type ChangeEntry } from "../changelog";
 import { publicDoc } from "../convert";
-import { cols, getMongoClient, type ServerMeta, type UserDoc } from "../db";
+import { cols, getMongoClient, type AppliedOpDoc, type ServerMeta, type UserDoc } from "../db";
 import { log } from "../http";
 import { mongoDerivedStore, readDocDerived } from "./mongoStore";
 
@@ -153,6 +154,16 @@ export async function applyGroup(
 ): Promise<PushOpResult[]> {
   const k = cols(ctx.db);
   const priors = await k.appliedOps.find({ _id: { $in: ops.map((o) => o.opId) } }).toArray();
+  // An op id applied for ANOTHER business is never acknowledged (nor its result shown) here.
+  for (const p of priors) {
+    if (!(await priorOfBusiness(ctx, p))) {
+      return ops.map((op) =>
+        op.opId === p._id
+          ? rejected(op, "FORBIDDEN", "op")
+          : { opId: op.opId, result: "rejected", reason: "GROUP_FAILED" },
+      );
+    }
+  }
   if (priors.length === ops.length) {
     const byId = new Map(priors.map((p) => [p._id, p] as const));
     return ops.map((op) => ({ ...byId.get(op.opId)!.result, opId: op.opId, result: "duplicate" }));
@@ -179,13 +190,64 @@ export async function applyGroup(
     );
   } catch (e) {
     if (failure && (e instanceof Reject || e instanceof Conflict)) {
-      const f: PushOpResult = failure;
+      let f: PushOpResult = failure;
+      if (e instanceof Reject) {
+        const server = await serverVersionFor(ctx, ops[failedAt]!, e.code);
+        if (server) f = { ...f, server };
+      }
       return ops.map((op, i) =>
         i === failedAt ? f : { opId: op.opId, result: "rejected", reason: "GROUP_FAILED" },
       );
     }
     throw e;
   }
+}
+
+/** Was this already-applied op applied for the caller's own business? */
+async function priorOfBusiness(ctx: ApplyContext, prior: AppliedOpDoc): Promise<boolean> {
+  if (prior.businessId) return prior.businessId === ctx.user.businessId;
+  if (prior.userId === ctx.user._id) return true;
+  const u = await cols(ctx.db).users.findOne(
+    { _id: prior.userId },
+    { projection: { businessId: 1 } },
+  );
+  return u?.businessId === ctx.user.businessId;
+}
+
+/** Rejections that say "you may not see / touch this": never answered with the server's copy. */
+const NO_SERVER_COPY = new Set([
+  "FORBIDDEN",
+  "GODOWN_NOT_FOUND",
+  "GODOWN_MISMATCH",
+  "ID_MISMATCH",
+  "GODOWN_IMMUTABLE",
+]);
+
+/**
+ * The server's current copy of a rejected op's entity (doc null = not on the server), so the
+ * device can line up with the server when the user discards the op (a pull skipped it while the
+ * op was pending). Only for a Gola of the user's business that the user may read.
+ */
+async function serverVersionFor(
+  ctx: ApplyContext,
+  op: PushOp,
+  code: string,
+): Promise<ServerVersion | null> {
+  if (NO_SERVER_COPY.has(code)) return null;
+  const k = cols(ctx.db);
+  const godown = await k.godowns.findOne({ _id: op.godownId }, { projection: { businessId: 1 } });
+  if (!godown || godown.businessId !== ctx.user.businessId || !roleIn(ctx.user, op.godownId)) {
+    return null;
+  }
+  const coll = collectionFor(ctx.db, op.entity);
+  if (!coll) return null;
+  const current = await coll.findOne({ _id: op.entityId });
+  if (!current) return { doc: null };
+  if (current.godownId !== op.godownId) return null;
+  const doc = publicDoc(current);
+  if (op.entity !== "voucher") return { doc };
+  const d = (await readDocDerived(ctx.db, [current._id])).get(current._id)!;
+  return { doc, lines: d.lines, moves: d.moves };
 }
 
 async function applyInTx(
@@ -355,19 +417,19 @@ async function applyDoc(
       "partyId" in incoming &&
       current.partyId !== incoming.partyId
     ) {
-      if (await hasActivePayments(db, session, current._id)) throw new Reject("LINKED_PAYMENTS");
+      if (await hasActivePayments(db, session, current)) throw new Reject("LINKED_PAYMENTS");
     }
     // A purchase's vehicle fare can't lose its owner (or go) under its payments.
     const fareSource = current ? fareBillChanged(current, incoming) : null;
     if (fareSource) {
       const paid = await k.vouchers.findOne(
-        { type: "PAYMENT", status: "active", "source.id": fareSource },
+        { godownId: g, type: "PAYMENT", status: "active", "source.id": fareSource },
         { session, projection: { _id: 1 } },
       );
       if (paid) throw new Reject("LINKED_PAYMENTS", fareSource);
     }
   } else if (current) {
-    if (await hasActivePayments(db, session, current._id)) throw new Reject("LINKED_PAYMENTS");
+    if (await hasActivePayments(db, session, current)) throw new Reject("LINKED_PAYMENTS");
     if (await hasDependents(db, session, current)) throw new Reject("ALREADY_LINKED");
   }
 
@@ -445,7 +507,14 @@ async function applyDoc(
   }
   const result: PushOpResult = { opId: op.opId, result: "applied", serverSeq, rev: next.rev };
   await k.appliedOps.insertOne(
-    { _id: op.opId, deviceId: ctx.deviceId, userId: user._id, appliedAt: new Date(), result },
+    {
+      _id: op.opId,
+      deviceId: ctx.deviceId,
+      userId: user._id,
+      businessId: user.businessId,
+      appliedAt: new Date(),
+      result,
+    },
     { session },
   );
   await audit(db, session, {
@@ -547,7 +616,14 @@ async function applyDueDate(
     ...(serverSeq !== undefined ? { serverSeq } : {}),
   };
   await k.appliedOps.insertOne(
-    { _id: op.opId, deviceId: ctx.deviceId, userId: user._id, appliedAt: new Date(), result },
+    {
+      _id: op.opId,
+      deviceId: ctx.deviceId,
+      userId: user._id,
+      businessId: user.businessId,
+      appliedAt: new Date(),
+      result,
+    },
     { session },
   );
   // No lines / moves: the device keeps its derived rows (nothing that posts changed).
@@ -579,10 +655,12 @@ function cashDatesOf(...docs: Array<Doc | null | undefined>): string[] {
     .flatMap((d) => cashEffects({ ...d, status: "active" } as Doc).map((e) => e.date));
 }
 
-async function hasActivePayments(db: Db, session: ClientSession, docId: string): Promise<boolean> {
+async function hasActivePayments(db: Db, session: ClientSession, d: Doc): Promise<boolean> {
+  const docId = d._id;
   const esc = docId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const p = await cols(db).vouchers.findOne(
     {
+      godownId: d.godownId,
       type: "PAYMENT",
       status: "active",
       $or: [{ "source.id": docId }, { "source.id": { $regex: `^${esc}:` } }],
@@ -733,7 +811,14 @@ async function appliedNoop(
     ...(current.serverSeq !== undefined ? { serverSeq: current.serverSeq } : {}),
   };
   await cols(ctx.db).appliedOps.insertOne(
-    { _id: op.opId, deviceId: ctx.deviceId, userId: ctx.user._id, appliedAt: new Date(), result },
+    {
+      _id: op.opId,
+      deviceId: ctx.deviceId,
+      userId: ctx.user._id,
+      businessId: ctx.user.businessId,
+      appliedAt: new Date(),
+      result,
+    },
     { session },
   );
   return { ...result, doc: current, lines: [], moves: [] };
@@ -883,7 +968,14 @@ async function applyMaster(
     rev: next.rev,
   };
   await k.appliedOps.insertOne(
-    { _id: op.opId, deviceId: ctx.deviceId, userId: user._id, appliedAt: new Date(), result },
+    {
+      _id: op.opId,
+      deviceId: ctx.deviceId,
+      userId: user._id,
+      businessId: user.businessId,
+      appliedAt: new Date(),
+      result,
+    },
     { session },
   );
   await audit(db, session, {

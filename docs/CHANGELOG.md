@@ -1,5 +1,19 @@
 # Changelog
 
+## Multi-owner deployment (D57, 2026-11-29)
+- One deployment serves several independent owners. Each owner's Golas, records, staff, devices,
+  app settings and logs are separate; Gola codes and voucher numbers are unique per owner.
+- No sign-up: the operator creates owners with `pnpm owner:create` (dry run, then `--apply`) and
+  lists them with `pnpm owner:list`. The register screen and endpoints are gone.
+- First login with the shared password opens "নিজের পাসওয়ার্ড দিন": nothing else works until the
+  owner chooses their own password (also after `pnpm admin:reset-password`).
+- Language, digits and theme follow the user to every phone and computer (latest change wins;
+  works offline).
+- Sync: an entry refused by the server (e.g. the same day closed on two devices) puts the device
+  back in line with the server when the user discards it.
+- Restore goes into one owner's business (`pnpm restore --owner-phone=…`).
+- Existing data is kept as it is; the server upgrades its indexes and settings by itself.
+
 ## Due dates and part-payments (D54, 2026-11-27)
 - A due date exists only on a purchase ("বাকি দেওয়ার তারিখ"), a sale and a mill dispatch ("টাকা পাওয়ার
   তারিখ"); optional; today or any future date (quick chips, ✕ clear), never before the deal; a

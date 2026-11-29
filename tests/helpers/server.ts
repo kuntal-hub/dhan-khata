@@ -6,6 +6,7 @@
 import { inject } from "vitest";
 import { deleteDatabase, db, selectDatabase } from "@/client/db/dexie";
 import { login } from "@/client/auth/session";
+import { flushPrefs } from "@/client/sync/prefs";
 import { pullAll } from "@/client/sync/pull";
 import { replayLegacyV1 } from "@/client/sync/legacy";
 import { pushOnce, resetSending } from "@/client/sync/push";
@@ -32,8 +33,6 @@ const ROUTES: Record<string, Handler> = {
   "POST /api/auth/login": authRoutes.login,
   "POST /api/auth/refresh": authRoutes.refresh,
   "POST /api/auth/logout": authRoutes.logout,
-  "GET /api/auth/status": accountRoutes.status,
-  "POST /api/auth/register": accountRoutes.register,
   "POST /api/auth/recover": accountRoutes.recover,
   "POST /api/me/recovery": accountRoutes.regenerateRecovery,
   "POST /api/business": accountRoutes.updateBusiness,
@@ -144,6 +143,7 @@ export class TestDevice {
       const r = await pushOnce();
       if (r.sent === 0 || !r.more) break;
     }
+    await flushPrefs();
     await pullAll();
     if (await replayLegacyV1()) {
       for (let i = 0; i < 40; i++) {

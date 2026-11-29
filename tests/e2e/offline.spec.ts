@@ -16,7 +16,7 @@ const ROUTES = [
   "/login",
   "/unlock",
   "/~offline",
-  "/register",
+  "/change-password",
   "/forgot",
   "/profile",
   "/business",

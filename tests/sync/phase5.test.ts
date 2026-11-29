@@ -244,14 +244,34 @@ describe("owner-only admin & crafted requests (§14)", () => {
 
   it("my prefs follow the user record; password change needs the current password", async () => {
     od.use();
-    await authedCall("/api/me/prefs", { body: { language: "en", digits: "en", name: "Owner Ji" } });
+    const at = () => new Date().toISOString();
+    await authedCall("/api/me/prefs", {
+      body: {
+        changes: [
+          { key: "language", value: "en", at: at() },
+          { key: "digits", value: "en", at: at() },
+        ],
+        name: "Owner Ji",
+      },
+    });
     await od.sync();
     expect((await getSession())?.user.language).toBe("en");
     expect((await getSession())?.user.name).toBe("Owner Ji");
+    // Without the current password, or with a wrong one, nothing changes.
     await expect(
       authedCall("/api/me/password", { body: { current: "wrong-pass", next: "new-pass-1" } }),
     ).rejects.toMatchObject({ code: "BAD_CREDENTIALS" });
-    await authedCall("/api/me/prefs", { body: { language: "bn", digits: "bn" } });
+    await expect(
+      authedCall("/api/me/password", { body: { next: "new-pass-1" } }),
+    ).rejects.toMatchObject({ code: "BAD_CREDENTIALS" });
+    await authedCall("/api/me/prefs", {
+      body: {
+        changes: [
+          { key: "language", value: "bn", at: at() },
+          { key: "digits", value: "bn", at: at() },
+        ],
+      },
+    });
   });
 
   it("client error reports upload on sync and the owner can list them", async () => {

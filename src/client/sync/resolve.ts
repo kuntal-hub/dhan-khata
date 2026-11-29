@@ -3,10 +3,19 @@
  * ("Keep server" / "Apply mine as new revision"), and export unsynced data as JSON.
  */
 import { applyDocDerived } from "@/domain/v2/derive";
-import type { Doc, LedgerLine, StockMove } from "@/domain/schemas";
+import {
+  isMasterEntity,
+  type Doc,
+  type LedgerLine,
+  type Reminder,
+  type ServerVersion,
+  type StockMove,
+} from "@/domain/schemas";
 import { db, writeTables, type OutboxRow } from "../db/dexie";
+import { godownSettingsKey, setMeta } from "../db/meta";
 import { RepoError, auditLocal, enqueueOp, writeContext } from "../repo/context";
 import { dexieDerivedStore, replaceDerivedRows } from "../repo/derivedStore";
+import { masterTable } from "../repo/masters";
 import { emitLocalWrite } from "../repo/notify";
 
 export interface ConflictPayload {
@@ -95,7 +104,11 @@ export async function applyMineAsNewRevision(seq: number): Promise<Doc> {
 
 /**
  * Discard a FAILED op (rejected by the server). Only offered by the UI after the user has
- * exported unsynced data and confirmed; local changes it carried stay visible until re-pulled.
+ * exported unsynced data and confirmed. When the rejection carried the server's current copy
+ * (it does for any Gola the user can read) and no other op of the entity is waiting, the device
+ * takes that copy: the server's version, or the record removed if the server has none. Without
+ * this the device would keep a version the server never accepted: a pull skipped the entity
+ * while the op was pending (e.g. both of the user's phones closed the same day, D57).
  */
 export async function discardOp(seq: number): Promise<void> {
   const d = db();
@@ -104,8 +117,41 @@ export async function discardOp(seq: number): Promise<void> {
     if (!op) return;
     if (op.status !== "error") throw new RepoError("FORBIDDEN", "only failed ops");
     await d.outbox.delete(seq);
+    if ((await d.outbox.where("entityId").equals(op.entityId).count()) > 0) return;
+    await adoptServerCopy(op);
   });
   emitLocalWrite();
+}
+
+async function adoptServerCopy(op: OutboxRow): Promise<void> {
+  const server = op.server as ServerVersion | undefined;
+  if (!server) return;
+  const d = db();
+  const doc = server.doc as { _id: string } | null;
+  if (op.entity === "voucher") {
+    const before = await dexieDerivedStore.readDerived(op.entityId);
+    if (doc) {
+      await d.vouchers.put(doc as Doc);
+      await replaceDerivedRows(before, { lines: server.lines ?? [], moves: server.moves ?? [] });
+    } else {
+      await replaceDerivedRows(before, { lines: [], moves: [] });
+      await d.vouchers.delete(op.entityId);
+    }
+    return;
+  }
+  if (op.entity === "reminder") {
+    if (doc) await d.reminders.put(doc as Reminder);
+    else await d.reminders.delete(op.entityId);
+    return;
+  }
+  if (op.entity === "godownSettings") {
+    if (doc) await setMeta(godownSettingsKey(op.entityId), doc);
+    return;
+  }
+  // A master the server has never seen stays: other local records may point at it.
+  if (doc && isMasterEntity(op.entity)) {
+    await (masterTable(op.entity, d) as unknown as { put(v: unknown): Promise<unknown> }).put(doc);
+  }
 }
 
 /** JSON of every outbox op plus the current local copy of each affected document. */

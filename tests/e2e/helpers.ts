@@ -7,6 +7,8 @@ import { chromium, devices, expect, type BrowserContext, type Page } from "@play
 export const PORT = Number(process.env.E2E_PORT ?? 3100);
 export const BASE = `http://localhost:${PORT}`;
 export const OWNER = { phone: "9830012345", password: "e2e-owner-pass" };
+/** Made with the operator's script in server.ts (D57): must replace this password first. */
+export const NEW_OWNER = { phone: "9830012399", password: "shared-by-op" };
 export const PIN = "1234";
 
 export async function openBrowser(dir = mkdtempSync(path.join(tmpdir(), "dk-e2e-"))): Promise<{
@@ -32,6 +34,30 @@ export async function loginFresh(page: Page, user: { phone: string; password: st
   await page.locator("#pin2").fill(PIN);
   await page.getByTestId("pin-submit").click();
   await expect(page.getByTestId("sync-badge")).toBeVisible({ timeout: 60_000 });
+  // Settings follow the user (D57) and every spec signs in as the same owner: start each one in
+  // Bengali whatever the previous spec left.
+  await setLanguage(page, "bn");
+}
+
+/**
+ * Set the UI language (words + digits) as the user would, through the avatar menu. Idempotent.
+ * The user's synced language is applied right after sign-in, so let it settle before reading.
+ */
+export async function setLanguage(page: Page, lang: "bn" | "en") {
+  const html = () => page.evaluate(() => document.documentElement.lang);
+  await expect
+    .poll(async () => {
+      const a = await html();
+      await page.waitForTimeout(400);
+      return a === (await html());
+    })
+    .toBe(true);
+  if ((await html()) !== lang) {
+    await vis(page, "user-menu").click();
+    await vis(page, "toggle-language").click();
+    await expect(page.getByTestId("toggle-language")).toHaveCount(0);
+  }
+  await expect.poll(html).toBe(lang);
 }
 
 /** After a full page load the session is locked: enter the PIN if asked. */
@@ -70,11 +96,9 @@ export function istDate(days = 0): string {
   return now.toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
 }
 
-/** Switch the UI to English words + digits (the app starts in Bengali). */
+/** Switch the UI to English words + digits (`loginFresh` starts in Bengali). */
 export async function switchToEnglish(page: Page) {
-  await vis(page, "user-menu").click();
-  await vis(page, "toggle-language").click();
-  await expect(page.getByTestId("toggle-language")).toHaveCount(0);
+  await setLanguage(page, "en");
   await expect(page.getByTestId("user-menu")).toHaveAttribute("aria-label", "My menu");
 }
 

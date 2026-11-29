@@ -28,6 +28,7 @@ import { useReportScope } from "@/components/reports/ReportView";
 import { PageTitle } from "@/components/shell/PageTitle";
 import { lazyToast } from "@/components/system/IdleToaster";
 import { useTheme } from "@/components/system/theme";
+import { useUserPrefs } from "@/components/system/userPrefs";
 import { Button } from "@/components/ui/button";
 import { backupOnline, runIntegrity, type IntegrityReport } from "@/client/admin";
 import { db } from "@/client/db/dexie";
@@ -123,7 +124,8 @@ function IntegrityResult({ r, name }: { r: IntegrityReport; name: string }) {
 
 export default function SettingsPage() {
   const { t, date } = useI18n();
-  const { theme, setTheme } = useTheme();
+  const { theme } = useTheme();
+  const { changeTheme } = useUserPrefs();
   const { godown, godowns } = useActiveGodown();
   const role = useGodownRole();
   const owner = role === "owner";
@@ -219,7 +221,7 @@ export default function SettingsPage() {
             ["light", t("set.light")],
             ["dark", t("set.dark")],
           ]}
-          onChange={setTheme}
+          onChange={changeTheme}
           testId="settings-theme"
         />
         <p className="text-muted-foreground mt-2 flex items-center gap-2 text-xs">

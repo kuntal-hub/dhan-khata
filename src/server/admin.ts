@@ -1,28 +1,62 @@
 /**
  * Owner/admin services (spec §6.6, §9.16, §16, §17): integrity, storage usage, users & devices,
  * app settings, preferences, password, client error reports, backup / restore, year close.
- * Every godown-scoped read checks the caller's access (godown isolation on the server).
+ * Every godown-scoped read checks the caller's access (godown isolation on the server), and
+ * every owner action stays inside the owner's own business (D57: one deployment, many owners;
+ * another business's users, devices, Golas and logs look exactly like "not found").
  */
-import type { Db } from "mongodb";
+import { MongoServerError, type Db, type Filter } from "mongodb";
 import { v7 as uuidv7 } from "uuid";
 import { z } from "zod";
 import { todayIST } from "@/domain/dates";
 import { accountTotals, repostMismatches, trialOf } from "@/domain/integrity";
 import { roleIn } from "@/domain/rbac";
 import { GodownRoleSchema, type Doc } from "@/domain/schemas";
+import { mergePrefChanges, type PrefValues } from "@/domain/userPrefs";
+import { PrefChangeSchema } from "@/domain/userPrefsSchema";
 import { serializeDerived } from "@/domain/v2/derive";
 import { replayDocs } from "@/domain/v2/replay";
 import { hashPassword, publicUser, verifyPassword } from "./auth";
 import { audit, logChanges, type ChangeEntry } from "./changelog";
 import { fromDbLine, publicDoc, toDbLine, toDbMove } from "./convert";
-import { cols, getMongoClient, type UserDoc } from "./db";
+import { cols, getMongoClient, type ChangeLogDoc, type UserDoc } from "./db";
 import { ApiError } from "./http";
 import { getAppSettings } from "./push";
 import { godownIdsFor } from "./rbac";
-import { createUser, revokeDevice, setGodownAccess } from "./users";
+import { createUser, revokeDevice, setGodownAccess, updateUserRecord } from "./users";
 
 export function assertOwner(user: UserDoc): void {
   if (!user.isOwner || !user.active) throw new ApiError(403, "FORBIDDEN");
+}
+
+/** Ids of every user of one business (owner + staff). */
+export async function businessUserIds(db: Db, businessId: string): Promise<string[]> {
+  const users = await cols(db)
+    .users.find({ businessId }, { projection: { _id: 1 } })
+    .toArray();
+  return users.map((u) => u._id);
+}
+
+/** A user of the owner's OWN business; anyone else is "not found". */
+async function userOfBusiness(db: Db, owner: UserDoc, userId: string): Promise<UserDoc> {
+  const u = await cols(db).users.findOne({ _id: userId });
+  if (!u || u.businessId !== owner.businessId) throw new ApiError(404, "NOT_FOUND");
+  return u;
+}
+
+/** Access entries may only name Golas of the owner's own business. */
+async function assertAccessInBusiness(
+  db: Db,
+  owner: UserDoc,
+  access: ReadonlyArray<{ godownId: string }>,
+): Promise<void> {
+  const ids = [...new Set(access.map((a) => a.godownId))];
+  if (ids.length === 0) return;
+  const n = await cols(db).godowns.countDocuments({
+    _id: { $in: ids },
+    businessId: owner.businessId,
+  });
+  if (n !== ids.length) throw new ApiError(400, "BAD_REQUEST", "godownId");
 }
 
 async function assertGodownAccess(db: Db, user: UserDoc, godownId: string): Promise<void> {
@@ -117,7 +151,10 @@ export interface StorageUsage {
   godowns: Array<{ godownId: string; docs: number; approxBytes: number }>;
 }
 
-/** Owner: database size and an approximate per-godown share (documents × average size). */
+/**
+ * Owner: database size and an approximate share of each of HIS Golas (documents × average
+ * size). The database is shared by every business; only the owner's own Golas are listed.
+ */
 export async function storageUsage(db: Db, user: UserDoc): Promise<StorageUsage> {
   assertOwner(user);
   const stats = (await db.command({ dbStats: 1 })) as { dataSize?: number; indexSize?: number };
@@ -135,7 +172,7 @@ export async function storageUsage(db: Db, user: UserDoc): Promise<StorageUsage>
     avg[c] = count > 0 ? (s?.size ?? 0) : 0;
   }
   const godowns = [];
-  for (const g of await k.godowns.find({}).toArray()) {
+  for (const g of await k.godowns.find({ businessId: user.businessId }).toArray()) {
     let docs = 0;
     let bytes = 0;
     for (const c of GODOWN_COLLECTIONS) {
@@ -170,13 +207,12 @@ export const CreateUserSchema = z.strictObject({
   godownAccess: AccessSchema,
 });
 
+/** Owner: the users of HIS business and their devices (never another business's). */
 export async function listUsers(db: Db, owner: UserDoc) {
   assertOwner(owner);
   const k = cols(db);
-  const [users, devices] = await Promise.all([
-    k.users.find({}).toArray(),
-    k.devices.find({}).toArray(),
-  ]);
+  const users = await k.users.find({ businessId: owner.businessId }).toArray();
+  const devices = await k.devices.find({ userId: { $in: users.map((u) => u._id) } }).toArray();
   return {
     users: users.map(publicUser),
     devices: devices.map((d) => publicDoc(d)),
@@ -185,7 +221,8 @@ export async function listUsers(db: Db, owner: UserDoc) {
 
 export async function addUser(db: Db, owner: UserDoc, input: z.infer<typeof CreateUserSchema>) {
   assertOwner(owner);
-  const settings = await getAppSettings(db);
+  await assertAccessInBusiness(db, owner, input.godownAccess);
+  const settings = await getAppSettings(db, owner.businessId);
   const existing = await cols(db).users.findOne({
     phone: input.phone.replace(/\D/g, "").slice(-10),
   });
@@ -217,9 +254,9 @@ export async function updateUserAccess(
 ) {
   assertOwner(owner);
   const k = cols(db);
-  const u = await k.users.findOne({ _id: userId });
-  if (!u) throw new ApiError(404, "NOT_FOUND");
+  const u = await userOfBusiness(db, owner, userId);
   if (u.isOwner) throw new ApiError(400, "BAD_REQUEST", "owner");
+  await assertAccessInBusiness(db, owner, access);
   await setGodownAccess(db, userId, access);
   if (active !== undefined && active !== u.active) {
     const client = await getMongoClient();
@@ -250,11 +287,11 @@ export async function updateUserAccess(
 export async function resetUserPassword(db: Db, owner: UserDoc, userId: string, password: string) {
   assertOwner(owner);
   if (password.length < 6) throw new ApiError(400, "BAD_REQUEST", "password");
-  const r = await cols(db).users.updateOne(
-    { _id: userId },
+  await userOfBusiness(db, owner, userId);
+  await cols(db).users.updateOne(
+    { _id: userId, businessId: owner.businessId },
     { $set: { passwordHash: await hashPassword(password) } },
   );
-  if (r.matchedCount === 0) throw new ApiError(404, "NOT_FOUND");
   await audit(db, undefined, {
     userId: owner._id,
     deviceId: "server",
@@ -267,57 +304,90 @@ export async function resetUserPassword(db: Db, owner: UserDoc, userId: string, 
 
 export async function revokeUserDevice(db: Db, owner: UserDoc, deviceId: string) {
   assertOwner(owner);
+  const d = await cols(db).devices.findOne({ _id: deviceId });
+  if (!d) throw new ApiError(404, "NOT_FOUND");
+  await userOfBusiness(db, owner, d.userId);
   await revokeDevice(db, deviceId, owner._id);
 }
 
-// ── Me: preferences + password ───────────────────────────────────────────────
+// ── Me: synced settings + password ───────────────────────────────────────────
 
 export const PrefsSchema = z.strictObject({
-  language: z.enum(["bn", "en"]),
-  digits: z.enum(["bn", "en"]),
+  /** Settings changed on a device, each with the time the user changed it (D57). */
+  changes: z.array(PrefChangeSchema).max(20).default([]),
   name: z.string().trim().min(1).max(80).optional(),
 });
 
-/** Language/digits stored on the user record (synced to all their devices, spec §11.4). */
-export async function setMyPrefs(db: Db, user: UserDoc, prefs: z.infer<typeof PrefsSchema>) {
-  const client = await getMongoClient();
-  await client.withSession((session) =>
-    session.withTransaction(async () => {
-      const k = cols(db);
-      const fresh = await k.users.findOne({ _id: user._id }, { session });
-      const rev = (fresh?.rev ?? 1) + 1;
-      await k.users.updateOne(
-        { _id: user._id },
-        { $set: { ...prefs, rev, updatedAt: new Date().toISOString() } },
-        { session },
-      );
-      await logChanges(db, session, [{ godownId: null, entity: "user", entityId: user._id, rev }]);
-    }),
-  );
+/**
+ * Settings that follow the user to every device (D57): merged per setting, the latest change
+ * wins (`mergePrefChanges`); a change that loses to a newer one from another device is dropped.
+ * Published as a new user revision, so the user's other devices pick it up on their next pull.
+ * Returns the user as stored, so the device can line up at once.
+ */
+export async function setMyPrefs(
+  db: Db,
+  user: UserDoc,
+  input: z.input<typeof PrefsSchema>,
+): Promise<UserDoc> {
+  const body = PrefsSchema.parse(input);
+  return updateUserRecord(db, user._id, (cur) => {
+    const merged = mergePrefChanges(
+      {
+        values: {
+          language: cur.language,
+          digits: cur.digits,
+          ...(cur.theme ? { theme: cur.theme } : {}),
+        },
+        at: cur.prefsAt ?? {},
+      },
+      body.changes,
+      new Date().toISOString(),
+    );
+    const nameChanged = body.name !== undefined && body.name !== cur.name;
+    if (merged.changed.length === 0 && !nameChanged) return null;
+    const set: Partial<UserDoc> = { prefsAt: merged.at };
+    for (const key of merged.changed) {
+      (set as Record<string, unknown>)[key] = (merged.values as PrefValues)[key];
+    }
+    if (nameChanged) set.name = body.name!;
+    return { set };
+  });
 }
 
+/**
+ * Change my password. Normally needs the current one. An account whose password was set by the
+ * operator (`mustChangePassword`) has just signed in with it, so the current one isn't asked
+ * again; the new one must differ from it. Clears the flag (published to all the user's devices).
+ */
 export async function changeMyPassword(
   db: Db,
   user: UserDoc,
-  current: string,
+  current: string | undefined,
   next: string,
-): Promise<void> {
-  if (next.length < 6) throw new ApiError(400, "BAD_REQUEST", "password");
-  if (!(await verifyPassword(user.passwordHash, current))) {
-    throw new ApiError(401, "BAD_CREDENTIALS");
+  deviceId = "server",
+): Promise<UserDoc> {
+  if (next.length < 8) throw new ApiError(400, "BAD_REQUEST", "password");
+  const forced = user.mustChangePassword === true;
+  if (!forced || current !== undefined) {
+    if (current === undefined || !(await verifyPassword(user.passwordHash, current))) {
+      throw new ApiError(401, "BAD_CREDENTIALS");
+    }
   }
-  await cols(db).users.updateOne(
-    { _id: user._id },
-    { $set: { passwordHash: await hashPassword(next) } },
-  );
+  if (await verifyPassword(user.passwordHash, next)) throw new ApiError(400, "PASSWORD_SAME");
+  const passwordHash = await hashPassword(next);
+  const stored = await updateUserRecord(db, user._id, () => ({
+    set: { passwordHash, passwordChangedAt: new Date().toISOString() },
+    unset: ["mustChangePassword"],
+  }));
   await audit(db, undefined, {
     userId: user._id,
-    deviceId: "server",
+    deviceId,
     entity: "user",
     entityId: user._id,
     action: "edit",
-    detail: "password",
+    detail: forced ? "password-first" : "password",
   });
+  return stored;
 }
 
 export const AppSettingsSchema = z.strictObject({
@@ -325,6 +395,7 @@ export const AppSettingsSchema = z.strictObject({
   defaultLanguage: z.enum(["bn", "en"]),
 });
 
+/** Owner: HIS business's app settings (digest hour, default language for new staff). */
 export async function setAppSettings(
   db: Db,
   owner: UserDoc,
@@ -332,7 +403,7 @@ export async function setAppSettings(
 ) {
   assertOwner(owner);
   await cols(db).appSettings.updateOne(
-    { _id: "app" },
+    { _id: owner.businessId },
     { $set: { ...input, updatedAt: new Date().toISOString() } },
     { upsert: true },
   );
@@ -365,6 +436,7 @@ export async function recordClientErrors(
     input.errors.map((e) => ({
       _id: uuidv7(),
       at: new Date(e.at),
+      businessId: user.businessId,
       userId: user._id,
       deviceId,
       route: e.route,
@@ -376,9 +448,20 @@ export async function recordClientErrors(
   return input.errors.length;
 }
 
+/** Owner: error reports from HIS business's devices (older reports matched by user). */
 export async function listClientErrors(db: Db, owner: UserDoc) {
   assertOwner(owner);
-  return cols(db).clientErrors.find({}).sort({ at: -1 }).limit(100).toArray();
+  const userIds = await businessUserIds(db, owner.businessId);
+  return cols(db)
+    .clientErrors.find({
+      $or: [
+        { businessId: owner.businessId },
+        { businessId: { $exists: false }, userId: { $in: userIds } },
+      ],
+    })
+    .sort({ at: -1 })
+    .limit(100)
+    .toArray();
 }
 
 // ── Backup / restore (§17.1–17.2) ────────────────────────────────────────────
@@ -452,76 +535,111 @@ export async function makeBackup(db: Db, owner: UserDoc, godownId?: string): Pro
 }
 
 /**
- * Restore a backup into a database that has NO godowns yet (spec §17.2): inserts every document,
- * rebuilds ledger lines and stock moves by re-posting in canonical order, and writes changelog
- * entries so devices download everything. Returns per-collection counts.
+ * Restore a backup (spec §17.2): inserts every document, rebuilds ledger lines and stock moves by
+ * re-posting in canonical order, and writes changelog entries so devices download everything.
+ * Returns per-collection counts. Where it goes (D57: many businesses share the database):
+ *  - an owner (in-app) restores into HIS business, which must have no Gola yet;
+ *  - the CLI with `businessId` restores into that business (no Gola yet);
+ *  - the CLI without it restores a whole deployment into a database with no Golas at all.
+ * Restored into a business, every record takes that business's id and the backup's business
+ * profile is not applied. Records whose ids already exist (e.g. another business's) abort the
+ * whole restore: nothing is written.
  */
 export async function restoreBackup(
   db: Db,
   owner: UserDoc | null,
   backup: Backup,
+  opts: { businessId?: string } = {},
 ): Promise<Record<string, number>> {
   if (owner) assertOwner(owner);
   if (backup.format !== BACKUP_FORMAT || backup.version !== 2) {
     throw new ApiError(400, "BAD_REQUEST", "format");
   }
   const k = cols(db);
-  if ((await k.godowns.countDocuments({})) > 0) throw new ApiError(409, "BAD_REQUEST", "not-empty");
+  const target = owner?.businessId ?? opts.businessId;
+  if (target) {
+    if (!(await k.businesses.findOne({ _id: target }))) throw new ApiError(404, "NOT_FOUND");
+    if ((await k.godowns.countDocuments({ businessId: target })) > 0) {
+      throw new ApiError(409, "BAD_REQUEST", "not-empty");
+    }
+  } else if ((await k.godowns.countDocuments({})) > 0) {
+    throw new ApiError(409, "BAD_REQUEST", "not-empty");
+  }
+  // Every record as it will be stored (restored into a business: that business's id).
+  const prepared = {} as Record<BackupCollection, Array<Record<string, unknown>>>;
+  for (const c of BACKUP_COLLECTIONS) {
+    prepared[c] =
+      target && c === "businesses"
+        ? []
+        : ((backup.collections[c] ?? []) as Array<Record<string, unknown>>).map((d) =>
+            target && "businessId" in d ? { ...d, businessId: target } : d,
+          );
+  }
   const counts: Record<string, number> = {};
   const client = await getMongoClient();
-  await client.withSession((session) =>
-    session.withTransaction(async () => {
-      const entries: ChangeEntry[] = [];
-      for (const c of BACKUP_COLLECTIONS) {
-        const docs = (backup.collections[c] ?? []) as Array<Record<string, unknown>>;
-        counts[c] = docs.length;
-        if (docs.length === 0) continue;
-        await db.collection(c).insertMany(docs as never[], { session });
-        if (c === "accounts" || c === "locations") continue;
-        for (const d of docs) {
-          const global = c === "godowns" || c === "businesses";
-          entries.push({
-            godownId: global ? null : String(d.godownId),
-            entity: c === "godowns" ? "godown" : (ENTITY_OF[c] ?? c),
-            entityId: String(d._id),
-            rev: Number(d.rev ?? 1),
-          });
-        }
-      }
-      // Re-post every document per Gola (canonical order) → ledger lines + stock moves.
-      const vouchers = (backup.collections.vouchers ?? []) as Doc[];
-      const byGodown = new Map<string, Doc[]>();
-      for (const v of vouchers) byGodown.set(v.godownId, [...(byGodown.get(v.godownId) ?? []), v]);
-      let lines = 0;
-      for (const vs of byGodown.values()) {
-        for (const r of replayDocs(vs).results) {
-          const d = serializeDerived(r.doc, { lines: r.lines, moves: r.moves });
-          if (d.lines.length) await k.ledgerLines.insertMany(d.lines.map(toDbLine), { session });
-          if (d.moves.length) await k.stockMoves.insertMany(d.moves.map(toDbMove), { session });
-          lines += d.lines.length;
-        }
-      }
-      counts.ledgerLines = lines;
-      // Changelog in chunks (pull feed) + serverSeq on the docs.
-      for (let i = 0; i < entries.length; i += 1000) {
-        const chunk = entries.slice(i, i + 1000);
-        const seqs = await logChanges(db, session, chunk);
-        for (let j = 0; j < chunk.length; j++) {
-          const e = chunk[j]!;
-          const coll = e.entity === "godown" ? "godowns" : COLLECTION_OF[e.entity];
-          if (coll) {
-            await db
-              .collection(coll)
-              .updateOne(
-                { _id: e.entityId } as never,
-                { $set: { serverSeq: seqs[j] } },
-                { session },
-              );
+  try {
+    await client.withSession((session) =>
+      session.withTransaction(async () => {
+        const entries: ChangeEntry[] = [];
+        for (const c of BACKUP_COLLECTIONS) {
+          const docs = prepared[c];
+          counts[c] = docs.length;
+          if (docs.length === 0) continue;
+          await db.collection(c).insertMany(docs as never[], { session });
+          if (c === "accounts" || c === "locations") continue;
+          for (const d of docs) {
+            const global = c === "godowns" || c === "businesses";
+            entries.push({
+              godownId: global ? null : String(d.godownId),
+              entity: c === "godowns" ? "godown" : (ENTITY_OF[c] ?? c),
+              entityId: String(d._id),
+              rev: Number(d.rev ?? 1),
+            });
           }
         }
-      }
-    }),
-  );
+        // Re-post every document per Gola (canonical order) → ledger lines + stock moves.
+        const vouchers = prepared.vouchers as unknown as Doc[];
+        const byGodown = new Map<string, Doc[]>();
+        for (const v of vouchers) {
+          byGodown.set(v.godownId, [...(byGodown.get(v.godownId) ?? []), v]);
+        }
+        let lines = 0;
+        for (const vs of byGodown.values()) {
+          for (const r of replayDocs(vs).results) {
+            const d = serializeDerived(r.doc, { lines: r.lines, moves: r.moves });
+            if (d.lines.length) await k.ledgerLines.insertMany(d.lines.map(toDbLine), { session });
+            if (d.moves.length) await k.stockMoves.insertMany(d.moves.map(toDbMove), { session });
+            lines += d.lines.length;
+          }
+        }
+        counts.ledgerLines = lines;
+        // Changelog in chunks (pull feed) + serverSeq on the docs.
+        for (let i = 0; i < entries.length; i += 1000) {
+          const chunk = entries.slice(i, i + 1000);
+          const seqs = await logChanges(db, session, chunk);
+          for (let j = 0; j < chunk.length; j++) {
+            const e = chunk[j]!;
+            const coll = e.entity === "godown" ? "godowns" : COLLECTION_OF[e.entity];
+            if (coll) {
+              await db
+                .collection(coll)
+                .updateOne(
+                  { _id: e.entityId } as never,
+                  { $set: { serverSeq: seqs[j] } },
+                  { session },
+                );
+            }
+          }
+        }
+      }),
+    );
+  } catch (e) {
+    // A record id that already exists (another business's, or restored before): nothing written.
+    if (e instanceof MongoServerError && e.code === 11000) {
+      throw new ApiError(409, "BAD_REQUEST", "ids-exist");
+    }
+    throw e;
+  }
   if (owner) {
     await audit(db, undefined, {
       userId: owner._id,
@@ -557,7 +675,8 @@ const COLLECTION_OF: Record<string, string> = Object.fromEntries(
 /**
  * "বছর বন্ধ": keep only the latest changelog entry per document (devices with any cursor still
  * receive every document's current state) and drop appliedOps older than 30 days. Vouchers and
- * ledger lines are kept. Returns the number of changelog entries removed.
+ * ledger lines are kept. Only the owner's OWN business is touched (D57). Returns the number of
+ * changelog entries removed.
  */
 export async function compactSyncLogs(
   db: Db,
@@ -565,13 +684,26 @@ export async function compactSyncLogs(
 ): Promise<{ changelog: number; appliedOps: number }> {
   assertOwner(owner);
   const k = cols(db);
+  const godownIds = (
+    await k.godowns.find({ businessId: owner.businessId }, { projection: { _id: 1 } }).toArray()
+  ).map((g) => g._id);
+  const userIds = await businessUserIds(db, owner.businessId);
+  const scope: Filter<ChangeLogDoc> = {
+    $or: [
+      { godownId: { $in: godownIds } },
+      { godownId: null, entity: "godown", entityId: { $in: godownIds } },
+      { godownId: null, entity: "user", entityId: { $in: userIds } },
+      { godownId: null, entity: "business", entityId: owner.businessId },
+    ],
+  };
   const latest = await k.changelog
     .aggregate<{ _id: unknown; keep: number }>([
+      { $match: scope },
       { $group: { _id: { e: "$entity", id: "$entityId" }, keep: { $max: "$serverSeq" } } },
     ])
     .toArray();
   const keep = new Set(latest.map((l) => l.keep));
-  const all = await k.changelog.find({}, { projection: { serverSeq: 1 } }).toArray();
+  const all = await k.changelog.find(scope, { projection: { serverSeq: 1 } }).toArray();
   const drop = all.filter((c) => !keep.has(c.serverSeq)).map((c) => c.serverSeq);
   let removed = 0;
   for (let i = 0; i < drop.length; i += 5000) {
@@ -579,7 +711,9 @@ export async function compactSyncLogs(
       .deletedCount;
   }
   const cutoff = new Date(Date.now() - 30 * 24 * 3600 * 1000);
-  const ops = (await k.appliedOps.deleteMany({ appliedAt: { $lt: cutoff } })).deletedCount;
+  const ops = (
+    await k.appliedOps.deleteMany({ appliedAt: { $lt: cutoff }, userId: { $in: userIds } })
+  ).deletedCount;
   await audit(db, undefined, {
     userId: owner._id,
     deviceId: "server",

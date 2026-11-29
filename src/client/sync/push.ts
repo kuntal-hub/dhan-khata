@@ -175,6 +175,9 @@ export async function pushOnce(): Promise<PushSummary> {
           status: "error",
           lastError: r.reason ?? "REJECTED",
           attempts: op.attempts + 1,
+          // The server's current copy (a pull skipped it while this op was pending): used if the
+          // user discards the op, so this device never keeps a version the server doesn't have.
+          ...(r.server ? { server: r.server } : {}),
         });
         summary.errors++;
       }

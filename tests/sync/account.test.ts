@@ -1,6 +1,7 @@
 /**
  * v2 Phase 3 (requirement_v2 §2, §21 Tests 7–9) through the real route handlers:
- * registration that closes after the first owner, recovery-code password reset, regeneration,
+ * an owner made by the operator who must replace the shared password first (D57),
+ * recovery-code password reset, regeneration,
  * business profile, sessions, Gola create/archive/delete, two-Gola isolation + combined totals
  * (Test 7) and persistence across logout / a second device (Test 8).
  */
@@ -10,12 +11,11 @@ import {
   listSessions,
   recoverPassword,
   regenerateRecoveryCode,
-  register,
-  registrationStatus,
   revokeSession,
   updateBusinessProfile,
 } from "@/client/auth/account";
-import { LogoutBlockedError, authedCall, logout } from "@/client/auth/session";
+import { changePassword } from "@/client/auth/password";
+import { LogoutBlockedError, authedCall, getSession, logout } from "@/client/auth/session";
 import { db } from "@/client/db/dexie";
 import { META, getMeta } from "@/client/db/meta";
 import { godownBalances } from "@/client/queries/ledger";
@@ -25,6 +25,7 @@ import { riceShown } from "@/domain/businessSettings";
 import type { Business } from "@/domain/schemas";
 import { normalizeRecoveryCode } from "@/server/recovery";
 import { closeMongo, cols, getDb } from "@/server/db";
+import { createOwner } from "@/server/provision";
 import { expenseDraft, paymentDraft, purchaseDraft, saleDraft } from "../helpers/local";
 import { TestDevice, nonZero, serverBalances, useTestServer } from "../helpers/server";
 
@@ -60,46 +61,76 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  delete process.env.ALLOW_REGISTRATION;
   await closeMongo();
 });
 
-describe("registration (auto-closing)", () => {
-  it("is open while the deployment has no owner; registering signs in and returns a recovery code", async () => {
+describe("owner created by the operator (D57)", () => {
+  it("logs in with the shared password, but nothing works until they choose their own", async () => {
+    const mdb = await getDb();
+    const made = await createOwner(mdb, {
+      phone: OWNER.mobile,
+      name: OWNER.name,
+      businessName: "মণ্ডল ট্রেডার্স",
+      businessAddress: "বর্ধমান",
+      password: "shared-by-us-1",
+    });
+    expect(made.owner.mustChangePassword).toBe(true);
     d1.use();
-    expect(await registrationStatus()).toEqual({ registrationOpen: true });
-    const r = await register({ ...OWNER, businessName: "মণ্ডল ট্রেডার্স", businessAddress: "বর্ধমান" });
-    recoveryCode = r.recoveryCode;
-    expect(recoveryCode).toMatch(/^DG-[2-9A-HJ-NP-Z]{4}-[2-9A-HJ-NP-Z]{4}-[2-9A-HJ-NP-Z]{4}$/);
-    expect(r.session.user).toMatchObject({ name: OWNER.name, isOwner: true });
-    expect(r.session.user).not.toHaveProperty("passwordHash");
-    expect(r.session.user).not.toHaveProperty("recoveryCodeHash");
+    const session = await d1.login(OWNER.mobile, "shared-by-us-1");
+    expect(session.user).toMatchObject({
+      name: OWNER.name,
+      isOwner: true,
+      mustChangePassword: true,
+    });
+    expect(session.user).not.toHaveProperty("passwordHash");
+    expect(session.user).not.toHaveProperty("recoveryCodeHash");
+    // No data in or out: pull, push, business profile, recovery code are all refused.
+    for (const call of [
+      () => authedCall("/api/sync/pull?since=0"),
+      () =>
+        authedCall("/api/sync/push", {
+          body: { deviceId: session.deviceId, ops: [] },
+        }),
+      () => updateBusinessProfile({ name: "X" }),
+      () => regenerateRecoveryCode("shared-by-us-1"),
+    ]) {
+      await expect(call()).rejects.toMatchObject({ code: "PASSWORD_CHANGE_REQUIRED" });
+    }
+    // The new password must be long enough and not the shared one.
+    await expect(changePassword("short")).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(changePassword("shared-by-us-1")).rejects.toMatchObject({ code: "PASSWORD_SAME" });
+    const user = await changePassword(OWNER.password);
+    expect(user.mustChangePassword).toBeUndefined();
+    expect((await getSession())?.user.mustChangePassword).toBeUndefined();
     await d1.sync();
     expect(await getMeta(META.business)).toMatchObject({ name: "মণ্ডল ট্রেডার্স", monKg: 40 });
-    const mdb = await getDb();
+    // The shared password is gone; the new one works on another phone, with no prompt.
+    await expect(d2.login(OWNER.mobile, "shared-by-us-1")).rejects.toMatchObject({
+      code: "BAD_CREDENTIALS",
+    });
+    const s2 = await d2.login(OWNER.mobile, OWNER.password);
+    expect(s2.user.mustChangePassword).toBeUndefined();
     const stored = await cols(mdb).users.findOne({ phone: OWNER.mobile });
-    expect(stored?.recoveryCodeHash).toBeTruthy();
-    expect(stored?.recoveryCodeHash).not.toContain(normalizeRecoveryCode(recoveryCode));
+    expect(stored?.mustChangePassword).toBeUndefined();
+    expect(stored?.passwordChangedAt).toBeTruthy();
+    const firstChange = await cols(mdb).audit.findOne({ detail: "password-first" });
+    expect(firstChange?.userId).toBe(made.owner._id);
+    // A recovery code is made from Profile (the operator's script doesn't give one).
+    d1.use();
+    recoveryCode = await regenerateRecoveryCode(OWNER.password);
+    expect(recoveryCode).toMatch(/^DG-[2-9A-HJ-NP-Z]{4}-[2-9A-HJ-NP-Z]{4}-[2-9A-HJ-NP-Z]{4}$/);
+    const withCode = await cols(mdb).users.findOne({ phone: OWNER.mobile });
+    expect(withCode?.recoveryCodeHash).toBeTruthy();
+    expect(withCode?.recoveryCodeHash).not.toContain(normalizeRecoveryCode(recoveryCode));
   });
 
-  it("closes after the first owner: status false and REGISTRATION_CLOSED", async () => {
-    d2.use();
-    expect(await registrationStatus()).toEqual({ registrationOpen: false });
+  it("refuses a mobile number that already has an account", async () => {
+    const mdb = await getDb();
     await expect(
-      register({
-        name: "Other",
-        mobile: "9830044402",
-        password: "other-pass-123",
-        businessName: "X",
-      }),
-    ).rejects.toMatchObject({ code: "REGISTRATION_CLOSED" });
-    // The developer can reopen it with ALLOW_REGISTRATION=false/true; "false" keeps it shut.
-    process.env.ALLOW_REGISTRATION = "false";
-    expect(await registrationStatus()).toEqual({ registrationOpen: false });
-    delete process.env.ALLOW_REGISTRATION;
+      createOwner(mdb, { phone: OWNER.mobile, name: "Someone else", password: "pass-pass-1" }),
+    ).rejects.toThrow(/phone: already used/);
   });
 });
-
 describe("recovery code", () => {
   it("wrong code → RECOVERY_INVALID; right code (any spacing/case) → new password + NEW code", async () => {
     d2.use();
@@ -157,7 +188,7 @@ describe("recovery code", () => {
     const audit = await cols(mdb)
       .audit.find({ action: { $in: ["register", "password_reset", "recovery_regenerate"] } })
       .toArray();
-    expect(audit.map((a) => a.action).sort()).toEqual([
+    expect([...new Set(audit.map((a) => a.action))].sort()).toEqual([
       "password_reset",
       "recovery_regenerate",
       "register",

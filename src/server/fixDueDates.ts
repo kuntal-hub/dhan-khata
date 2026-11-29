@@ -19,6 +19,7 @@ import type { Db } from "mongodb";
 import { DomainError } from "@/domain/errors";
 import { dealDateOf, dueDateOf, isDueDateType } from "@/domain/v2/dueDate";
 import type { Doc } from "@/domain/v2/schemas";
+import { ownerIdOfGodown } from "./business";
 import { audit, logChanges } from "./changelog";
 import { cols, getMongoClient } from "./db";
 
@@ -54,7 +55,7 @@ export async function fixDueDates(
   const states = await k.reminders.find(filter as never).toArray();
   for (const r of states) {
     const docId = String(r._id).slice("auto:".length);
-    const doc = (await k.vouchers.findOne({ _id: docId })) as Doc | null;
+    const doc = (await k.vouchers.findOne({ _id: docId, godownId: r.godownId })) as Doc | null;
     const base = {
       godownId: r.godownId,
       docId,
@@ -90,6 +91,7 @@ export async function fixDueDates(
   for (const c of report.changes) byGola.set(c.godownId, [...(byGola.get(c.godownId) ?? []), c]);
   const client = await getMongoClient();
   for (const [godownId, changes] of byGola) {
+    const actorId = (await ownerIdOfGodown(db, godownId)) ?? opts.actorId;
     await client.withSession((session) =>
       session.withTransaction(async () => {
         for (const c of changes) {
@@ -103,7 +105,7 @@ export async function fixDueDates(
           ]);
           await k.vouchers.updateOne({ _id: c.docId }, { $set: { serverSeq } }, { session });
           await audit(db, session, {
-            userId: opts.actorId,
+            userId: actorId,
             deviceId: "fix-due-dates",
             godownId,
             entity: "voucher",
