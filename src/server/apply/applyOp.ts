@@ -54,6 +54,8 @@ import { publicDoc } from "../convert";
 import { cols, getMongoClient, type AppliedOpDoc, type ServerMeta, type UserDoc } from "../db";
 import { log } from "../http";
 import { mongoDerivedStore, readDocDerived } from "./mongoStore";
+import { isNotebookEntity, type DueNote, type DueNotePayment } from "@/domain/dueNotebook";
+import { applyNotebookOp } from "./notebook";
 
 export interface ApplyContext {
   db: Db;
@@ -92,6 +94,8 @@ function collectionFor(db: Db, entity: PushOp["entity"]): Collection<AnyDoc> {
     expenseCategory: k.expenseCategories,
     godownSettings: k.godownSettings,
     reminder: k.reminders,
+    dueNote: k.dueNotes,
+    dueNotePayment: k.dueNotePayments,
   } as const;
   return map[entity] as unknown as Collection<AnyDoc>;
 }
@@ -291,6 +295,20 @@ async function applyInTx(
 
   if (op.entity === "voucher") {
     return applyDoc(ctx, op, session, role, parsed.data as Doc, current as Doc | null);
+  }
+  // Due Notebook memo (D58): its own module, outside the books (no posting of any kind).
+  if (isNotebookEntity(op.entity)) {
+    try {
+      return await applyNotebookOp(
+        ctx,
+        op,
+        session,
+        parsed.data as DueNote | DueNotePayment,
+        current as unknown as DueNote | DueNotePayment | null,
+      );
+    } catch (e) {
+      asReject(e);
+    }
   }
   return applyMaster(ctx, op, session, role, parsed.data as AnyDoc, current);
 }

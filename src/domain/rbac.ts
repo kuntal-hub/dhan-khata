@@ -31,7 +31,9 @@ export type Action =
   | "reports.profit"
   | "godown.create"
   | "godown.archive"
-  | "users.manage";
+  | "users.manage"
+  /** Due Notebook memo (D58): owner and manager. */
+  | "notebook.write";
 
 /** [CONFIRM] #8/#17: the `entry` role may edit its own entries for 30 minutes, until synced. */
 export const ENTRY_EDIT_WINDOW_MINUTES = 30;
@@ -100,6 +102,7 @@ export function can(
     case "master.create":
       return true;
     case "master.edit":
+    case "notebook.write":
       return role === "manager";
     default:
       // settings, day unlock, profit reports, godowns, users: owner only.

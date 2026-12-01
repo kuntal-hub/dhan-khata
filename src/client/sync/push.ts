@@ -12,6 +12,7 @@ import {
   type Doc,
   type Reminder,
 } from "@/domain/schemas";
+import type { DueNote, DueNotePayment } from "@/domain/dueNotebook";
 import { authedCall } from "../auth/session";
 import { db, writeTables, type OutboxRow } from "../db/dexie";
 import { godownSettingsKey, getSession, setMeta } from "../db/meta";
@@ -210,6 +211,14 @@ async function acceptServerVersion(op: OutboxRow, r: PushOpResult): Promise<void
   }
   if (op.entity === "reminder") {
     if (!stillPending && r.doc) await d.reminders.put(r.doc as Reminder);
+    return;
+  }
+  if (op.entity === "dueNote") {
+    if (!stillPending && r.doc) await d.dueNotes.put(r.doc as DueNote);
+    return;
+  }
+  if (op.entity === "dueNotePayment") {
+    if (!stillPending && r.doc) await d.dueNotePayments.put(r.doc as DueNotePayment);
     return;
   }
   if (op.entity === "godownSettings") {

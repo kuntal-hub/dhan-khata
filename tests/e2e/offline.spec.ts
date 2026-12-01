@@ -111,6 +111,9 @@ const ROUTES = [
   "/mill/entry/edit?id=x",
   "/mill/entry/view?id=x",
   "/mill/party?id=x",
+  "/notebook",
+  "/notebook/new",
+  "/notebook/edit?id=x",
 ];
 
 test("cold offline start: every route works from the device", async () => {

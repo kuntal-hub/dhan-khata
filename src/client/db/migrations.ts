@@ -62,11 +62,21 @@ export const SCHEMA_V4: StoreSpec = {
     "_id, voucherId, [godownId+varietyId+location], [godownId+date], [godownId+product+location], [godownId+product+date]",
 };
 
+/**
+ * v5 (DECISIONS D58): the Due Notebook memo, in its OWN tables (never in vouchers / ledger
+ * lines / stock moves: it is outside the books). Additive.
+ */
+export const SCHEMA_V5: StoreSpec = {
+  dueNotes: "_id, godownId, [godownId+status]",
+  dueNotePayments: "_id, godownId, noteId",
+};
+
 export const SCHEMA_VERSIONS: readonly SchemaVersion[] = [
   { version: 1, stores: SCHEMA_V1 },
   { version: 2, stores: SCHEMA_V2 },
   { version: 3, stores: SCHEMA_V3 },
   { version: 4, stores: SCHEMA_V4, upgrade: (tx) => upgradeToV4(tx) },
+  { version: 5, stores: SCHEMA_V5 },
 ];
 
 function indexList(spec: string): string[] {

@@ -1,6 +1,7 @@
 /**
- * v2 shell (requirement_v2 §11, §15): exactly eight sections at 360 / 768 / 1280 px, mobile bottom
- * bar (4 + "সব বিভাগ" sheet of 8), desktop sidebar of 8, Gola switcher, bn and en, reduced motion.
+ * v2 shell (requirement_v2 §11, §12.9, §15): the eight sections + the Due Notebook at 360 / 768 /
+ * 1280 px, mobile bottom bar (4 + "সব বিভাগ" sheet of 9; the notebook never on the bar), desktop
+ * sidebar of 9, Gola switcher, bn and en, reduced motion.
  * Screenshots for the visual review are written to test-results/v2-shell/.
  */
 import { expect, test } from "@playwright/test";
@@ -15,10 +16,11 @@ const SECTIONS = [
   "dues",
   "vehicles",
   "mill",
+  "notebook",
 ];
 const SHOTS = "test-results/v2-shell";
 
-test("eight sections, bn and en, at phone / tablet / desktop widths", async () => {
+test("eight sections + the Due Notebook, bn and en, at phone / tablet / desktop widths", async () => {
   const { ctx, page } = await openBrowser();
   await page.setViewportSize({ width: 360, height: 740 });
   await loginFresh(page);
@@ -33,7 +35,8 @@ test("eight sections, bn and en, at phone / tablet / desktop widths", async () =
 
   await page.getByTestId("tab-all").click();
   await expect(page.getByTestId("all-sections")).toBeVisible();
-  await expect(page.getByTestId("all-sections").locator('a[data-testid^="all-"]')).toHaveCount(8);
+  await expect(page.getByTestId("all-sections").locator('a[data-testid^="all-"]')).toHaveCount(9);
+  await expect(page.getByTestId("tab-notebook")).toHaveCount(0);
   await page.screenshot({ path: `${SHOTS}/bn-360-all-sections.png` });
   for (const k of SECTIONS) {
     if (!(await page.getByTestId("all-sections").isVisible()))
@@ -59,11 +62,11 @@ test("eight sections, bn and en, at phone / tablet / desktop widths", async () =
   await expect(page.getByTestId("sidebar")).toBeHidden();
   await page.screenshot({ path: `${SHOTS}/bn-768-dashboard.png`, fullPage: true });
 
-  // Desktop: the sidebar lists exactly 8 sections.
+  // Desktop: the sidebar lists the 9 sections.
   await page.setViewportSize({ width: 1280, height: 860 });
   await expect(page.getByTestId("sidebar")).toBeVisible();
   await expect(page.getByTestId("bottom-bar")).toBeHidden();
-  await expect(page.locator('[data-testid^="nav-"]')).toHaveCount(8);
+  await expect(page.locator('[data-testid^="nav-"]')).toHaveCount(9);
   await page.screenshot({ path: `${SHOTS}/bn-1280-dashboard.png`, fullPage: true });
 
   // English.

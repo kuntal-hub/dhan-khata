@@ -478,7 +478,7 @@ Indexes: every business index is prefixed with `businessId, godownId` (server) o
 
 ---
 
-## 11. Navigation — exactly eight main sections
+## 11. Navigation — eight main sections + the Due Notebook
 
 | # | Section (bn / en) | Internal tabs / sub-pages |
 |---|---|---|
@@ -490,6 +490,9 @@ Indexes: every business index is prefixed with `businessId, godownId` (server) o
 | 6 | **বাকি ও অগ্রিম / Due & Advance** | সারাংশ · পাওনা · দেনা · মিলের কাছে পাওনা · অগ্রিম · অন্যান্য · রিমাইন্ডার · রিপোর্ট |
 | 7 | **গাড়ির ব্যবসা / Vehicle Business** | ট্রিপ · গাড়ি অনুযায়ী · খদ্দের অনুযায়ী · আয়-খরচ · রিপোর্ট |
 | 8 | **মিল ও পার্টির হিসাব / Mill & Second Party** | সেকেন্ড পার্টি খাতা · মিলে পাঠানো (Dispatch) · মিল থেকে ফেরত (Return) · ভাঙানোর হিসাব (Conversion) · চূড়ান্ত হিসাব (Final settlement) · রিপোর্ট |
+| 9 | **পুরনো বাকির খাতা / Due Notebook** | one list (no tabs): a memo of old dues, **outside the books** (§12.9) |
+
+The eight sections 1–8 are the business's books. Section 9 (added after v2.1, DECISIONS D58) is a memo only and comes last.
 
 **Not main sections** (live in the header, never in the section list):
 - Gola switcher, sync status badge, global search, notifications bell (due alerts).
@@ -497,8 +500,8 @@ Indexes: every business index is prefixed with `businessId, godownId` (server) o
 - Bank deposit/withdrawal and day close live inside Dashboard → Cashbook. Stock count/adjustment lives inside Dashboard → Stock.
 
 **Layout**
-- Desktop/tablet (≥ 1024 px): left sidebar with the 8 sections (icon + label), collapsible; top header with switcher and utilities.
-- Mobile: bottom bar with 4 primary sections (Dashboard, Purchase, Sales, Due & Advance) + a **"সব বিভাগ / All sections"** button that opens a sheet listing all 8 sections in a 2×4 grid with icons. The sheet is a menu of the same 8 sections, not a ninth section.
+- Desktop/tablet (≥ 1024 px): left sidebar with the 9 sections (icon + label), collapsible; top header with switcher and utilities.
+- Mobile: bottom bar with 4 primary sections (Dashboard, Purchase, Sales, Due & Advance) + a **"সব বিভাগ / All sections"** button that opens a sheet listing all 9 sections in a 2-column grid with icons (the sheet itself is a menu, not a section). The Due Notebook is in the sidebar and in this sheet, **never on the bottom bar**.
 - A floating quick-add button on Dashboard and Purchase/Sales lists opens: নতুন কেনা, নতুন বিক্রি, খরচ, পেমেন্ট দিলাম, টাকা পেলাম, লোড, মিলে পাঠানো, গাড়ির ট্রিপ.
 
 ---
@@ -665,6 +668,29 @@ A **unified view** over parties and their linked transactions and payments. It c
 
 **E. Final settlement (চূড়ান্ত হিসাব):** on the dispatch (tab "চূড়ান্ত হিসাব" lists dispatches waiting for it, and the dispatch page has the button). Fields: weight the mill accepted, final rate, moisture / quality cut (₹), date; the rest of the paddy still at the mill for that dispatch is a weight shortfall with a reason. Before saving it shows the value at the dispatch rate, what the mill finally pays, the difference ("মিলের পাওনা ₹X কমবে / বাড়বে") and the new receivable. It **adjusts the same dispatch's receivable**: a cut posts Dr MILL_DEDUCTION / Cr PARTY:mill, extra value the reverse; accepted + shortfall leave mill stock. **It never creates a Sale** (no double income). One active settlement per dispatch; reversing it restores the receivable and the mill stock. Paddy the mill did not accept and sent back is recorded as a return first (tab C).
 
+### 12.9 Section 9 — পুরনো বাকির খাতা / Due Notebook (DECISIONS D58)
+
+**Purpose:** the broker writes down old dues so he doesn't forget them. **It is ONLY a memo.** It is not linked to the app's money in any way: it never affects the cashbook, the payment ledger, party balances, পাওনা / দেনা, dashboard money figures, stock, profit or any report. Nothing in this section may change any number elsewhere in the app.
+
+**Fields (exactly these 4):**
+1. **ব্যক্তির নাম / Name of the person**: free text, required. Not linked to the parties list; never creates a party.
+2. **মোট বাকি / Total due**: money, required, > 0.
+3. **আজ পর্যন্ত জমা / Paid till today**: money, ≥ 0 and ≤ total due.
+4. **বাকি আছে / Still to be paid**: auto = total due − paid, read-only. At 0 the row shows a **"পরিশোধ / Settled"** tag.
+
+**Behaviour:**
+- Each row has **"+ জমা যোগ করুন / Add payment"** (amount + date, default today, never in the future). Each payment is saved as its **own record**, so payments added offline on two phones both survive the sync. Paid till today = the paid amount written at creation + Σ payments. A payment larger than what is still to pay is refused (on the phone, and on the server: `NOTEBOOK_OVERPAYMENT`).
+- Rows can be edited and deleted (with confirmation). The total can't be set lower than what is already paid (`NOTEBOOK_PAID_OVER_TOTAL`). A deleted row is kept as a `deleted` record (sync) and hidden everywhere.
+- Top of the page: three totals — **মোট বাকি / Total due**, **মোট জমা / Total paid**, **মোট বাকি আছে / Total still to pay** — over all rows of the Gola.
+- Search by name (Bengali or English letters) and filter chips **বাকি আছে / Pending** (default) · **পরিশোধ / Settled** · **সব / All**. Sorted by still-to-pay, largest first.
+- A small info line on the page: **"এই খাতার হিসাব ক্যাশ বা অন্য কোনো হিসাবে যোগ হয় না / This notebook is not added to cash or any other account"**.
+- Owner and manager write; viewer only reads; the entry role does not see it. "All Golas" mode shows every Gola's rows read-only (totals = sum).
+
+**Data and isolation rules:**
+- Own records and storage: `dueNote` (`name`, `totalPaise`, `initialPaidPaise`, `status` active / deleted) and `dueNotePayment` (`noteId`, `amountPaise`, `date`), both with `businessId` + immutable `godownId` and the usual bookkeeping fields; Mongo collections `dueNotes` / `dueNotePayments`, Dexie tables of the same names (schema v5, additive). Integer paise as decimal strings.
+- Offline-first like everything else: one Dexie transaction (notebook table + outbox + local audit); the server checks business, Gola, role and schema, applies a **field-level merge** for row edits (two phones editing different fields both keep their change), keeps payments insert-only, writes changelog + appliedOps + audit, and is included in backup / restore.
+- **Never** posts ledger lines or stock moves, never creates a voucher or a payment, never reads or writes a party. The notebook's modules must not import the posting / payment / stock code, and no other module may read the notebook's records (guarded by `tests/unit/notebook-isolation.test.ts`).
+- A Gola with active notebook rows can't be deleted (archive it instead): the row may be the owner's only record of that due.
 ---
 
 ## 13. Reports, print and export
@@ -828,7 +854,7 @@ Automate each as Vitest (domain/sync) and/or Playwright (UI, mobile viewport, **
 
 **Test 10 — Edit and reversal:** edit a purchase, payment, sale, expense and mill dispatch (quantity, amount, date) → stock, cashbook (old and new dates), dues and historical reports recalculate; no duplicate transaction; void restores the exact previous state.
 
-**Test 11 — UX:** mobile responsiveness (360 px, 768 px, 1280 px), Bengali and English complete, forms and validation, navigation (exactly 8 sections), Gola switching, print/PDF, empty and error states, reduced-motion mode.
+**Test 11 — UX:** mobile responsiveness (360 px, 768 px, 1280 px), Bengali and English complete, forms and validation, navigation (the 8 sections + the Due Notebook), Gola switching, print/PDF, empty and error states, reduced-motion mode.
 
 **Test 12 — Mill money direction** (Vitest domain test + Playwright in Bengali and English):
 
@@ -843,6 +869,14 @@ Automate each as Vitest (domain/sync) and/or Playwright (UI, mobile viewport, **
 | Global check | no "mill payable" anywhere; "Cash paid" unaffected by mill collections |
 
 Property tests: every MILL_DISPATCH payment increases CASH or BANK; a mill's balance goes negative only if collections exceed dispatched − returned − settlement-adjusted value; the direction map rejects wrong directions on the device and on the server.
+
+**Test 13 — Due Notebook is outside the books** (Vitest repo + sync, Playwright):
+1. Snapshot every dashboard figure, the cashbook, party balances and stock.
+2. Write down "রহিম শেখ", total ₹25,000, paid ₹5,000 → still to pay **₹20,000**.
+3. Add a payment of ₹7,000 → **₹13,000**. Adding ₹14,000 is refused. Adding ₹13,000 → **₹0** and the row is Settled.
+4. Editing the total to ₹20,000 is refused (₹25,000 is already paid).
+5. Compare with the snapshot from step 1: everything is unchanged.
+6. Two phones offline each add a payment to the same row → after sync, both payments are kept.
 
 **Plus (from v1.1):** golden money tests (6.4), property tests, sync idempotency/conflict tests, cold-offline Playwright test for all 8 sections, voice number-parser unit tests, i18n key parity test.
 

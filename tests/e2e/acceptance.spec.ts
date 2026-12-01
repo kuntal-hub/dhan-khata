@@ -175,6 +175,7 @@ async function ux(page: Page, lang: "bn" | "en") {
     "/dues": ["", "receivable", "payable", "mill", "advance", "other", "reminders", "reports"],
     "/vehicles": ["", "byVehicle", "byCustomer", "pnl", "reports"],
     "/mill": ["", "dispatch", "return", "conversion", "settlement", "reports"],
+    "/notebook": [""],
   };
   for (const w of [360, 768, 1280]) {
     await page.setViewportSize({ width: w, height: w === 360 ? 740 : 900 });

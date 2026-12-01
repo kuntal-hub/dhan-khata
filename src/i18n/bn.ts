@@ -77,6 +77,8 @@ export const bn = {
       place: "স্থান",
       expenseCategory: "খরচের ধরন",
       godownSettings: "গোলা সেটিংস",
+      dueNote: "বাকির খাতা",
+      dueNotePayment: "বাকির খাতার জমা",
     },
     reason: {
       REV_CONFLICT: "অন্য ফোন থেকে এই এন্ট্রি আগেই বদলানো হয়েছে",
@@ -227,6 +229,8 @@ export const bn = {
       PAYMENT_BEFORE_DEAL: "টাকা দেওয়া/নেওয়ার তারিখ লেনদেনের তারিখের আগে হতে পারে না",
       FARE_EXCEEDS_PURCHASE: "গাড়ি ভাড়া ধানের মোট দামের চেয়ে বেশি হতে পারে না",
       DUPLICATE_PARTY: "এই নামে (ও এই মোবাইলে) আগেই একজন আছেন — তালিকা থেকে বেছে নিন",
+      NOTEBOOK_PAID_OVER_TOTAL: "জমা মোট বাকির চেয়ে বেশি হতে পারে না",
+      NOTEBOOK_OVERPAYMENT: "বাকির চেয়ে বেশি জমা নেওয়া যাবে না",
     },
     api: {
       UNAUTHORIZED: "আবার লগইন করুন",

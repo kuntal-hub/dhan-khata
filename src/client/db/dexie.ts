@@ -22,6 +22,7 @@ import type {
   Variety,
   Vehicle,
 } from "@/domain/schemas";
+import type { DueNote, DueNotePayment } from "@/domain/dueNotebook";
 import { applyVersions } from "./migrations";
 
 export const DEFAULT_DB_NAME = "dhan-khata";
@@ -53,7 +54,7 @@ export interface AuditLocalRow {
   deviceId: string;
   entity: string;
   entityId: string;
-  action: "create" | "edit" | "void" | "resolve" | "pull-purge" | "unlock" | "dueDate";
+  action: "create" | "edit" | "void" | "delete" | "resolve" | "pull-purge" | "unlock" | "dueDate";
   rev?: number;
   reason?: string;
   /** e.g. a due date change: "old→new" ("" = none). */
@@ -84,6 +85,9 @@ export class DhanKhataDB extends Dexie {
   reminders!: Table<Reminder & { godownId: string }, string>;
   dayStatus!: Table<DayStatus, string>;
   transfers!: Table<Transfer, string>;
+  /** Due Notebook memo (D58): outside the books, never read by ledger / stock / dashboard code. */
+  dueNotes!: Table<DueNote, string>;
+  dueNotePayments!: Table<DueNotePayment, string>;
   outbox!: Table<OutboxRow, number>;
   meta!: Table<MetaRow, string>;
   auditLocal!: Table<AuditLocalRow, number>;
@@ -145,6 +149,8 @@ export function writeTables(d: DhanKhataDB = db()) {
     d.reminders,
     d.dayStatus,
     d.transfers,
+    d.dueNotes,
+    d.dueNotePayments,
     d.outbox,
     d.meta,
     d.auditLocal,

@@ -74,6 +74,8 @@ export const en = {
       place: "Place",
       expenseCategory: "Expense category",
       godownSettings: "Gola settings",
+      dueNote: "Due Notebook",
+      dueNotePayment: "Due Notebook payment",
     },
     reason: {
       REV_CONFLICT: "This entry was already changed on another phone",
@@ -228,6 +230,8 @@ export const en = {
       FARE_EXCEEDS_PURCHASE: "The vehicle fare can't be more than the paddy's total value",
       DUPLICATE_PARTY:
         "Someone with this name (and mobile) is already saved — pick them from the list",
+      NOTEBOOK_PAID_OVER_TOTAL: "Paid can't be more than the total due",
+      NOTEBOOK_OVERPAYMENT: "A payment can't be more than what is still due",
     },
     api: {
       UNAUTHORIZED: "Please log in again",
