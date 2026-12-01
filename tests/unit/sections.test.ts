@@ -1,6 +1,7 @@
 /**
- * requirement_v2 §11: exactly eight main sections, four on the mobile bottom bar, every label
- * translated in both languages, and quick actions only for real screens.
+ * requirement_v2 §11 + §12.9: the eight sections of the books plus the Due Notebook memo (last,
+ * never on the bottom bar), four on the mobile bottom bar, every label translated in both
+ * languages, and quick actions only for real screens.
  */
 import { describe, expect, it } from "vitest";
 import { QUICK_ACTIONS } from "@/components/shell/QuickAdd";
@@ -15,16 +16,30 @@ import {
 import { translate } from "@/i18n/translateAll";
 
 describe("navigation", () => {
-  it("has exactly eight sections with unique keys and routes; four primary", () => {
-    expect(SECTIONS).toHaveLength(8);
-    expect(new Set(SECTIONS.map((s) => s.key)).size).toBe(8);
-    expect(new Set(SECTIONS.map((s) => s.href)).size).toBe(8);
+  it("has the eight sections + the Due Notebook last, unique keys and routes; four primary", () => {
+    expect(SECTIONS).toHaveLength(9);
+    expect(SECTIONS.map((s) => s.key)).toEqual([
+      "dashboard",
+      "purchase",
+      "sales",
+      "expenses",
+      "loads",
+      "dues",
+      "vehicles",
+      "mill",
+      "notebook",
+    ]);
+    expect(new Set(SECTIONS.map((s) => s.key)).size).toBe(9);
+    expect(new Set(SECTIONS.map((s) => s.href)).size).toBe(9);
     expect(SECTIONS.filter((s) => s.primary).map((s) => s.key)).toEqual([
       "dashboard",
       "purchase",
       "sales",
       "dues",
     ]);
+    // The notebook is a memo: sidebar + "All sections" sheet only, never the bottom bar.
+    expect(sectionByKey("notebook").primary).toBe(false);
+    expect(sectionOf("/notebook/edit")?.key).toBe("notebook");
   });
 
   it("every section, tab and add-button label exists in Bengali and English", () => {

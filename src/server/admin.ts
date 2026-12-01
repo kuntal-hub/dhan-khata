@@ -142,6 +142,8 @@ const GODOWN_COLLECTIONS = [
   "stockMoves",
   "parties",
   "reminders",
+  "dueNotes",
+  "dueNotePayments",
   "changelog",
 ] as const;
 
@@ -483,6 +485,8 @@ const BACKUP_COLLECTIONS = [
   "expenseCategories",
   "vouchers",
   "reminders",
+  "dueNotes",
+  "dueNotePayments",
   "dayStatus",
 ] as const;
 type BackupCollection = (typeof BACKUP_COLLECTIONS)[number];
@@ -664,6 +668,8 @@ const ENTITY_OF: Record<string, string> = {
   expenseCategories: "expenseCategory",
   vouchers: "voucher",
   reminders: "reminder",
+  dueNotes: "dueNote",
+  dueNotePayments: "dueNotePayment",
   dayStatus: "dayStatus",
 };
 const COLLECTION_OF: Record<string, string> = Object.fromEntries(

@@ -1,10 +1,10 @@
 "use client";
 
 /**
- * 8-section navigation (requirement_v2 §11):
- *  - desktop / tablet ≥ 1024 px: collapsible left sidebar with all 8 sections (icon + label);
- *  - mobile: bottom bar with the 4 primary sections + "সব বিভাগ" which opens a 2×4 grid of the
- *    same 8 sections (a menu, not a ninth section).
+ * Section navigation (requirement_v2 §11, §12.9):
+ *  - desktop / tablet ≥ 1024 px: collapsible left sidebar with every section (icon + label);
+ *  - mobile: bottom bar with the 4 primary sections + "সব বিভাগ" which opens a 2-column grid of
+ *    every section (the 8 sections of the books + the Due Notebook memo, never on the bar).
  */
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";

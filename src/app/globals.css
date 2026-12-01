@@ -219,6 +219,10 @@
   --sa: #c2410c;
   --sb: #f59e0b;
 }
+.accent-notebook {
+  --sa: #4d7c0f;
+  --sb: #84cc16;
+}
 
 .accent-forest {
   --sa: #0a4c35;

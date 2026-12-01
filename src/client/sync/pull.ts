@@ -17,6 +17,7 @@ import {
   type Reminder,
   type User,
 } from "@/domain/schemas";
+import type { DueNote, DueNotePayment } from "@/domain/dueNotebook";
 import { authedCall } from "../auth/session";
 import { db, writeTables } from "../db/dexie";
 import {
@@ -73,6 +74,12 @@ async function applyChange(c: PullChange): Promise<boolean> {
       return true;
     case "reminder":
       await d.reminders.put(c.doc as Reminder);
+      return true;
+    case "dueNote":
+      await d.dueNotes.put(c.doc as DueNote);
+      return true;
+    case "dueNotePayment":
+      await d.dueNotePayments.put(c.doc as DueNotePayment);
       return true;
     case "user": {
       const session = await getMeta<SessionMeta>(META.session);
@@ -212,6 +219,8 @@ export async function purgeGodown(godownId: string): Promise<void> {
       d.places,
       d.expenseCategories,
       d.vouchers,
+      d.dueNotes,
+      d.dueNotePayments,
     ]) {
       await (
         t as unknown as { where(i: string): { equals(v: string): { delete(): Promise<number> } } }

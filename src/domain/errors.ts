@@ -53,7 +53,10 @@ export type DomainErrorCode =
   | "PAYMENT_BEFORE_DEAL"
   // Purchase vehicle fare (DECISIONS D56).
   | "FARE_EXCEEDS_PURCHASE"
-  | "DUPLICATE_PARTY";
+  | "DUPLICATE_PARTY"
+  // Due Notebook memo (DECISIONS D58).
+  | "NOTEBOOK_PAID_OVER_TOTAL"
+  | "NOTEBOOK_OVERPAYMENT";
 
 export class DomainError extends Error {
   constructor(

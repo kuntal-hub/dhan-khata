@@ -21,6 +21,7 @@ import type {
   Variety,
   Vehicle,
 } from "@/domain/schemas";
+import type { DueNote, DueNotePayment } from "@/domain/dueNotebook";
 import { serverEnv } from "./env";
 
 /** Server-only bookkeeping kept on master documents (never sent to clients). */
@@ -124,7 +125,8 @@ export interface AuditDoc {
     | "password_reset"
     | "recovery_regenerate"
     | "business_edit"
-    | "due_date";
+    | "due_date"
+    | "delete";
   opId?: string;
   rev?: number;
   detail?: string;
@@ -211,6 +213,9 @@ export interface Collections {
   clientErrors: Collection<ClientErrorDoc>;
   integritySummary: Collection<IntegritySummaryDoc>;
   reminders: Collection<WithMeta<Reminder>>;
+  /** Due Notebook memo (D58): outside the books. */
+  dueNotes: Collection<DueNote>;
+  dueNotePayments: Collection<DueNotePayment>;
   ledgerLines: Collection<DbLedgerLine>;
   stockMoves: Collection<DbStockMove>;
   changelog: Collection<ChangeLogDoc>;
@@ -306,6 +311,8 @@ export function cols(db: Db): Collections {
     clientErrors: c("clientErrors"),
     integritySummary: c("integritySummary"),
     reminders: c("reminders"),
+    dueNotes: c("dueNotes"),
+    dueNotePayments: c("dueNotePayments"),
     ledgerLines: c("ledgerLines"),
     stockMoves: c("stockMoves"),
     changelog: c("changelog"),
@@ -379,6 +386,11 @@ export async function ensureIndexes(db: Db): Promise<void> {
     k.reminders.createIndexes([
       { key: { godownId: 1, dueDate: 1 } },
       { key: { godownId: 1, status: 1 } },
+    ]),
+    k.dueNotes.createIndexes([{ key: { businessId: 1, godownId: 1, status: 1 } }]),
+    k.dueNotePayments.createIndexes([
+      { key: { businessId: 1, godownId: 1 } },
+      { key: { noteId: 1 } },
     ]),
     k.audit.createIndexes([{ key: { godownId: 1, at: -1 } }]),
     k.conflicts.createIndexes([{ key: { godownId: 1, at: -1 } }]),

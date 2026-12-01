@@ -158,6 +158,11 @@ Keep this list up to date.
 - Party details (name / mobile / address) change only through `updatePartyDetails` (repo/parties.ts; keeps roles + other fields, books untouched); UI `PartyForm` (components/entry/Fields, add or edit) and `EditPartySheet` (PartyAccount) behind `PageTitle edit={{ onClick }}` on the farmer, customer, second-party and dues party pages.
 - Small screens: big amounts use `wrap-anywhere` (never overflow / cut); `MetricCard` sizes its number to the card (container units); `LedgerTable` is a stacked grid on phones, 4 columns from `sm`; base CSS pads every table cell and keeps `td.tabular` on one line (tables scroll in their box).
 
+## Key building blocks (Due Notebook, D58)
+- পুরনো বাকির খাতা is a memo OUTSIDE the books: `domain/dueNotebook.ts` (schemas, `noteState`, `checkNoteAmounts`, `checkPayment`), repo `repo/notebook.ts` (`createDueNote`, `editDueNote`, `deleteDueNote`, `addDueNotePayment`; import it directly, not via the repo index), reads `queries/notebook.ts` (+ `queries/consolidated/notebook.ts`), server `server/apply/notebook.ts` (called from `applyOp`), UI `components/notebook/*`, routes `/notebook`, `/notebook/new`, `/notebook/edit?id=`.
+- Own tables / collections `dueNotes` + `dueNotePayments` (entities `dueNote` / `dueNotePayment`). Never post ledger lines or stock moves, never create a voucher / payment / party, and never read these records from dashboard, cashbook, dues, stock, reports or exports. `tests/unit/notebook-isolation.test.ts` fails if a notebook module imports posting / payment / stock / ledger / report code or another module mentions the records: don't import `components/entry/Fields` or `@/client/repo` (index) in notebook screens.
+- The ninth section (`Section.key "notebook"`, not primary). One-tab sections show no tab bar.
+
 ## Environment notes
 - Windows 11. **The Bash tool fails in this environment (fork errors). Use the PowerShell tool.**
 - The project folder is **inside OneDrive** (the user chose to keep it there). `pnpm-workspace.yaml` sets `nodeLinker: hoisted` to avoid symlink problems. If `pnpm install` or a build fails with EPERM / EBUSY / file-locked errors, ask the user to **pause OneDrive sync** and retry.

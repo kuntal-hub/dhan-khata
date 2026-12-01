@@ -272,6 +272,15 @@ export function deleteGodown(request: Request): Promise<Response> {
         if (await k.vouchers.findOne({ godownId }, { session, projection: { _id: 1 } })) {
           throw new ApiError(409, "BAD_REQUEST", "HAS_TRANSACTIONS");
         }
+        // A Due Notebook row is the owner's only record of that due: never deleted with the Gola.
+        if (
+          await k.dueNotes.findOne(
+            { godownId, status: "active" },
+            { session, projection: { _id: 1 } },
+          )
+        ) {
+          throw new ApiError(409, "BAD_REQUEST", "HAS_TRANSACTIONS");
+        }
         for (const c of [
           "parties",
           "varieties",
@@ -280,6 +289,8 @@ export function deleteGodown(request: Request): Promise<Response> {
           "places",
           "expenseCategories",
           "reminders",
+          "dueNotes",
+          "dueNotePayments",
           "dayStatus",
           "accounts",
           "locations",

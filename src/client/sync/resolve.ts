@@ -11,6 +11,7 @@ import {
   type ServerVersion,
   type StockMove,
 } from "@/domain/schemas";
+import type { DueNote, DueNotePayment } from "@/domain/dueNotebook";
 import { db, writeTables, type OutboxRow } from "../db/dexie";
 import { godownSettingsKey, setMeta } from "../db/meta";
 import { RepoError, auditLocal, enqueueOp, writeContext } from "../repo/context";
@@ -142,6 +143,17 @@ async function adoptServerCopy(op: OutboxRow): Promise<void> {
   if (op.entity === "reminder") {
     if (doc) await d.reminders.put(doc as Reminder);
     else await d.reminders.delete(op.entityId);
+    return;
+  }
+  // Due Notebook (D58): e.g. a payment the server refused (more than still to pay there).
+  if (op.entity === "dueNote") {
+    if (doc) await d.dueNotes.put(doc as DueNote);
+    else await d.dueNotes.delete(op.entityId);
+    return;
+  }
+  if (op.entity === "dueNotePayment") {
+    if (doc) await d.dueNotePayments.put(doc as DueNotePayment);
+    else await d.dueNotePayments.delete(op.entityId);
     return;
   }
   if (op.entity === "godownSettings") {

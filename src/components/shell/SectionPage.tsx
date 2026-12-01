@@ -142,7 +142,8 @@ function SectionPageInner({
           </div>
         ) : null}
       </div>
-      <Tabs section={section} active={tab} />
+      {/* A one-tab section (the Due Notebook) needs no tab bar. */}
+      {section.tabs.length > 1 ? <Tabs section={section} active={tab} /> : null}
       <FadeSlide k={tab}>{render(tab)}</FadeSlide>
     </div>
   );

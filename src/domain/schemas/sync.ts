@@ -14,6 +14,7 @@ import {
 } from "./masters";
 import { GodownSettingsSchema, ReminderSchema, type LedgerLine, type StockMove } from "./system";
 import { DocSchema } from "../v2/schemas";
+import { DueNotePaymentSchema, DueNoteSchema, NOTEBOOK_ENTITIES } from "../dueNotebook";
 
 /** Godown-scoped master entities written through the outbox (field-level LWW on conflict). */
 export const MASTER_ENTITIES = [
@@ -26,8 +27,14 @@ export const MASTER_ENTITIES = [
 ] as const;
 export type MasterEntity = (typeof MASTER_ENTITIES)[number];
 
-/** Everything a device may push. */
-export const PUSH_ENTITIES = ["voucher", ...MASTER_ENTITIES, "godownSettings", "reminder"] as const;
+/** Everything a device may push (the Due Notebook memo records are outside the books, D58). */
+export const PUSH_ENTITIES = [
+  "voucher",
+  ...MASTER_ENTITIES,
+  "godownSettings",
+  "reminder",
+  ...NOTEBOOK_ENTITIES,
+] as const;
 export type PushEntity = (typeof PUSH_ENTITIES)[number];
 
 /** Everything a device may receive. `godown`, `user` and `business` are global (godownId = null). */
@@ -44,6 +51,8 @@ export const PUSH_SCHEMAS = {
   expenseCategory: ExpenseCategorySchema,
   godownSettings: GodownSettingsSchema,
   reminder: ReminderSchema,
+  dueNote: DueNoteSchema,
+  dueNotePayment: DueNotePaymentSchema,
 } as const;
 
 export function isMasterEntity(e: string): e is MasterEntity {

@@ -68,6 +68,8 @@ export async function pullChanges(db: Db, user: UserDoc, p: PullParams): Promise
     business: k.businesses,
     dayStatus: k.dayStatus,
     reminder: k.reminders,
+    dueNote: k.dueNotes,
+    dueNotePayment: k.dueNotePayments,
   } as unknown as Record<string, { find: (f: object) => { toArray(): Promise<object[]> } }>;
   for (const [entity, ids] of idsBy) {
     const coll = collFor[entity];

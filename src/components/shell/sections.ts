@@ -1,6 +1,7 @@
 /**
- * The EXACTLY EIGHT main sections (requirement_v2 §11). Every other screen (profile, business,
- * Gola management, sessions, sync) lives in the header and is never a section. Tabs are search
+ * The main sections (requirement_v2 §11): the eight sections of the books plus the Due Notebook
+ * memo (§12.9, D58), which comes last and is never on the mobile bottom bar. Every other screen
+ * (profile, business, Gola management, sessions, sync) lives in the header and is never a section. Tabs are search
  * params on the section's static route (offline precache: no dynamic segments).
  */
 import {
@@ -10,6 +11,7 @@ import {
   Factory,
   HandCoins,
   LayoutDashboard,
+  NotebookPen,
   Plus,
   Receipt,
   Scale,
@@ -43,7 +45,16 @@ export interface SectionAction {
 }
 
 export interface Section {
-  key: "dashboard" | "purchase" | "sales" | "expenses" | "loads" | "dues" | "vehicles" | "mill";
+  key:
+    | "dashboard"
+    | "purchase"
+    | "sales"
+    | "expenses"
+    | "loads"
+    | "dues"
+    | "vehicles"
+    | "mill"
+    | "notebook";
   href: string;
   label: TKey;
   short: TKey;
@@ -277,6 +288,26 @@ export const SECTIONS: readonly Section[] = [
         testId: "conversion-new",
         tabs: ["conversion"],
         rice: true,
+      },
+    ],
+  },
+  {
+    // পুরনো বাকির খাতা: a memo outside the books (D58). Sidebar + "All sections" only.
+    key: "notebook",
+    href: "/notebook",
+    label: "sections.notebook",
+    short: "sections.short.notebook",
+    icon: NotebookPen,
+    primary: false,
+    match: ["/notebook"],
+    tabs: [{ key: "list", label: "sections.notebookTabs.list" }],
+    actions: [
+      {
+        key: "new",
+        label: "act.notebook",
+        href: "/notebook/new",
+        icon: Plus,
+        testId: "nb-new",
       },
     ],
   },
