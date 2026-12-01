@@ -312,7 +312,10 @@ export function PurchaseForm({ godown, existing }: { godown: Godown; existing?: 
           aria-expanded={showFormula}
         >
           <span className="text-muted-foreground text-sm">{t("pur.total")}</span>
-          <span className="tabular text-3xl font-semibold" data-testid="purchase-total-big">
+          <span
+            className="tabular text-2xl font-semibold wrap-anywhere min-[400px]:text-3xl"
+            data-testid="purchase-total-big"
+          >
             {bill ? money(bill.totalPaise) : "—"}
           </span>
           {showFormula && bill && rate.value !== undefined ? (

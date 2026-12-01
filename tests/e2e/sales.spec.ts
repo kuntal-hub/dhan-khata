@@ -107,6 +107,17 @@ async function runTest6(page: Page, lang: "bn" | "en") {
   expect(dates).toEqual([D0, D1, D2]);
   await expectNoHorizontalScroll(page);
   await page.screenshot({ path: `${SHOTS}/${lang}-360-customer.png`, fullPage: true });
+
+  // Edit the buyer's details from the account page; the balance stays the same.
+  await vis(page, "party-edit").click();
+  const sheet = vis(page, "edit-party-sheet");
+  await sheet.getByTestId("new-party-name").fill(`${buyer} Sk`);
+  await sheet.getByTestId("new-party-phone").fill("9123456780");
+  await sheet.getByTestId("new-party-save").click();
+  await expect(sheet).toBeHidden();
+  await expect(page.getByRole("heading", { name: `${buyer} Sk` })).toBeVisible();
+  await expect(page.locator('a[href="tel:9123456780"]').first()).toBeVisible();
+  await expect(vis(page, "customer-balance")).toHaveAttribute("data-paise", "1000000");
 }
 
 test("Test 6 — sale with two collections (বাংলা)", async () => {

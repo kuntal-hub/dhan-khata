@@ -14,10 +14,10 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { db } from "@/client/db/dexie";
 import { errorKey } from "@/client/errors";
-import { upsertMaster } from "@/client/repo";
+import { updatePartyDetails, upsertMaster } from "@/client/repo";
 import { todayIST } from "@/domain/dates";
 import { normalizePhone } from "@/domain/phone";
-import type { PartyRole } from "@/domain/schemas";
+import type { Party, PartyRole } from "@/domain/schemas";
 import { useI18n } from "@/i18n/I18nProvider";
 import { matchesSearch } from "@/i18n/translit";
 
@@ -182,7 +182,7 @@ export function PartyPicker({
         onSelect={onChange}
         testId={testId}
         renderCreate={(initial, done, cancel) => (
-          <NewPartyForm
+          <PartyForm
             godownId={godownId}
             role={createRole}
             initial={initial}
@@ -211,43 +211,57 @@ function PartyPhone({ id }: { id: string }) {
   );
 }
 
-function NewPartyForm({
+/**
+ * Add a party (with `role`) or, with `existing`, edit its name, mobile and address. Other fields
+ * and the party's roles stay as they are; its books are untouched (documents refer to its id).
+ */
+export function PartyForm({
   godownId,
   role,
-  initial,
+  existing,
+  initial = "",
   onDone,
   onCancel,
 }: {
   godownId: string;
-  role: PartyRole;
-  initial: string;
+  initial?: string;
   onDone: (id: string) => void;
   onCancel: () => void;
-}) {
+} & ({ existing: Party; role?: undefined } | { existing?: undefined; role: PartyRole })) {
   const { t } = useI18n();
-  const [name, setName] = useState(initial);
-  const [phone, setPhone] = useState("");
-  const [address, setAddress] = useState("");
+  const [name, setName] = useState(existing?.name ?? initial);
+  const [phone, setPhone] = useState(existing?.phone ?? "");
+  const [address, setAddress] = useState(existing?.address ?? "");
   const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
   const save = async () => {
     setError(null);
     if (!name.trim()) return setError(t("acct.required"));
     const ph = phone.trim() ? normalizePhone(phone) : undefined;
     if (phone.trim() && !ph) return setError(t("acct.mobileInvalid"));
+    setBusy(true);
     try {
-      const p = await upsertMaster(godownId, "party", {
-        name: name.trim(),
-        roles: [role],
-        ...(ph ? { phone: ph } : {}),
-        ...(address.trim() ? { address: address.trim() } : {}),
-      });
+      const p = existing
+        ? await updatePartyDetails(godownId, existing._id, {
+            name,
+            ...(ph ? { phone: ph } : {}),
+            address,
+          })
+        : await upsertMaster(godownId, "party", {
+            name: name.trim(),
+            roles: [role!],
+            ...(ph ? { phone: ph } : {}),
+            ...(address.trim() ? { address: address.trim() } : {}),
+          });
       onDone(p._id);
     } catch (e) {
       setError(t(errorKey(e)));
+    } finally {
+      setBusy(false);
     }
   };
   return (
-    <div className="flex flex-col gap-3" data-testid="new-party">
+    <div className="flex flex-col gap-3" data-testid={existing ? "edit-party" : "new-party"}>
       <FieldBox label={t("partyV2.name")}>
         <Input
           className="h-12 text-base"
@@ -271,14 +285,24 @@ function NewPartyForm({
           className="h-12 text-base"
           value={address}
           onChange={(e) => setAddress(e.target.value)}
+          data-testid="new-party-address"
         />
       </FieldBox>
-      {error ? <p className="text-destructive text-sm">{error}</p> : null}
+      {error ? (
+        <p className="text-destructive text-sm" role="alert">
+          {error}
+        </p>
+      ) : null}
       <div className="grid grid-cols-2 gap-2">
         <Button variant="outline" className="h-12" onClick={onCancel}>
           {t("common.cancel")}
         </Button>
-        <Button className="h-12" onClick={() => void save()} data-testid="new-party-save">
+        <Button
+          className="h-12"
+          disabled={busy}
+          onClick={() => void save()}
+          data-testid="new-party-save"
+        >
           {t("common.save")}
         </Button>
       </div>

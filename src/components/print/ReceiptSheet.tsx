@@ -127,7 +127,10 @@ export function ReceiptSheet({
         {children}
         <div className="flex items-baseline justify-between pt-3">
           <span className="font-semibold">{totalLabel}</span>
-          <span className="tabular text-2xl font-semibold" data-testid={`${testId}-total`}>
+          <span
+            className="tabular text-2xl font-semibold wrap-anywhere"
+            data-testid={`${testId}-total`}
+          >
             {money(totalPaise)}
           </span>
         </div>

@@ -340,7 +340,10 @@ export function TripForm({ godown, existing }: { godown: Godown; existing?: Trip
         />
         <div className="bg-card shadow-card flex flex-col rounded-2xl border p-4">
           <span className="text-muted-foreground text-sm">{t("veh.income")}</span>
-          <span className="tabular text-3xl font-semibold" data-testid="trip-income">
+          <span
+            className="tabular text-2xl font-semibold wrap-anywhere min-[400px]:text-3xl"
+            data-testid="trip-income"
+          >
             {money(income)}
           </span>
         </div>
@@ -450,7 +453,7 @@ export function TripForm({ godown, existing }: { godown: Godown; existing?: Trip
           data-testid="trip-formula"
         >
           <span className="text-sm">{t("veh.net")}</span>
-          <span className="tabular text-2xl font-semibold">{money(net)}</span>
+          <span className="tabular text-2xl font-semibold wrap-anywhere">{money(net)}</span>
           <span className="tabular text-xs">
             {t("veh.netFormula", {
               income: money(income),

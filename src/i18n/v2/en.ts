@@ -418,6 +418,9 @@ export const enV2 = {
     name: "Name",
     mobile: "Mobile (optional)",
     address: "Address / village (optional)",
+    edit: "Edit details",
+    saved: "Details saved",
+    editHint: "Changing the name, mobile or address keeps all earlier accounts as they are.",
   },
   dateF: {
     backdated: "Earlier date — counts in the books of {date}",

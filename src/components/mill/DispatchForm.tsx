@@ -309,7 +309,7 @@ export function DispatchForm({
         <div className="bg-card shadow-card flex flex-col rounded-2xl border p-4">
           <span className="text-muted-foreground text-sm">{t("mill.total")}</span>
           <span
-            className="tabular text-3xl font-semibold text-emerald-700"
+            className="tabular text-2xl font-semibold wrap-anywhere text-emerald-700 min-[400px]:text-3xl"
             data-testid="dispatch-total-big"
           >
             {total !== undefined ? money(total) : "—"}

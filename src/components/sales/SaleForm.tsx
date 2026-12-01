@@ -439,7 +439,10 @@ export function SaleForm({
           aria-expanded={showFormula}
         >
           <span className="text-muted-foreground text-sm">{t("sl.total")}</span>
-          <span className="tabular text-3xl font-semibold" data-testid="sale-total-big">
+          <span
+            className="tabular text-2xl font-semibold wrap-anywhere min-[400px]:text-3xl"
+            data-testid="sale-total-big"
+          >
             {bill ? money(bill.totalPaise) : "—"}
           </span>
           {showFormula && bill && rate.value !== undefined ? (

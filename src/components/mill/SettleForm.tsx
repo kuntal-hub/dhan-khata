@@ -316,7 +316,7 @@ export function FinalSettlementForm({
             <div className="col-span-2 rounded-xl bg-emerald-50 p-3">
               <dt className="text-xs text-emerald-900">{t("mill.finalNewReceivable")}</dt>
               <dd
-                className="tabular text-2xl font-semibold text-emerald-800"
+                className="tabular text-2xl font-semibold wrap-anywhere text-emerald-800"
                 data-testid="settle-new-receivable"
               >
                 {newReceivable !== undefined ? money(newReceivable) : "—"}

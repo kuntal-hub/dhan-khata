@@ -80,6 +80,16 @@ export function MetricCard({
       : value.kind === "qty"
         ? formatWeightNumber(shown, "QTL", { digits, monKg: business?.monKg })
         : count(shown);
+  // Size the number to the card from its FINAL text (not the counting-up one, so it never
+  // jumps): short values keep the full size, long ones shrink to fit the card's width (the card
+  // is a size container, 1cqi = 1% of its inner width). Digits are about 0.6em wide.
+  const finalText =
+    value.kind === "money"
+      ? money(raw)
+      : value.kind === "qty"
+        ? `${formatWeightNumber(raw, "QTL", { digits, monKg: business?.monKg })} ${t("ui.unitQtlShort")}`
+        : count(raw);
+  const fontSize = `clamp(14px, calc(160cqi / ${Math.max(finalText.length, 1)}), var(--metric-max))`;
   const body = (
     <>
       <span
@@ -100,7 +110,8 @@ export function MetricCard({
         {label}
       </span>
       <span
-        className="tabular relative mt-0.5 text-[24px] leading-tight font-bold tracking-tight min-[400px]:text-[26px] sm:text-[28px]"
+        className="tabular relative mt-0.5 leading-tight font-bold tracking-tight wrap-anywhere [--metric-max:24px] min-[400px]:[--metric-max:26px] sm:[--metric-max:28px]"
+        style={{ fontSize }}
         data-testid={testId}
         data-value={raw.toString()}
       >
@@ -119,7 +130,7 @@ export function MetricCard({
     </>
   );
   const cls = cn(
-    "press lift group bg-card shadow-card relative flex min-h-[136px] flex-col overflow-hidden rounded-[1.25rem] border p-4 text-left",
+    "press lift group bg-card shadow-card @container relative flex min-h-[136px] min-w-0 flex-col overflow-hidden rounded-[1.25rem] border p-4 text-left",
     `tone-${tone}`,
   );
   return (
@@ -247,17 +258,23 @@ export function TxnCard({
         <IconC className="size-5" strokeWidth={2} />
       </span>
       <span className="flex min-w-0 flex-1 flex-col">
-        <span className="truncate text-[15px] font-semibold">{title}</span>
+        <span className="line-clamp-3 text-[15px] leading-snug font-semibold wrap-anywhere">
+          {title}
+        </span>
         {subtitle ? (
-          <span className="text-muted-foreground truncate text-sm">{subtitle}</span>
+          <span className="text-muted-foreground line-clamp-2 text-sm wrap-anywhere">
+            {subtitle}
+          </span>
         ) : null}
-        {date ? <span className="text-muted-foreground text-xs">{date}</span> : null}
+        {date ? <span className="text-muted-foreground text-xs wrap-anywhere">{date}</span> : null}
       </span>
-      <span className="flex shrink-0 flex-col items-end gap-1">
+      {/* Amount side: never wider than half the card, so a big number can't push the title out
+          or overflow; a number too long for that wraps inside it instead of being cut. */}
+      <span className="flex max-w-[50%] min-w-0 shrink-0 flex-col items-end gap-1 text-right wrap-anywhere">
         {amountPaise !== undefined ? (
           <span
             className={cn(
-              "tabular text-base font-bold",
+              "tabular text-[15px] font-bold wrap-anywhere min-[400px]:text-base",
               direction === "IN" ? "text-money-in" : direction === "OUT" ? "text-money-out" : "",
               status === "VOID" && "text-muted-foreground line-through",
             )}

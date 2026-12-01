@@ -159,7 +159,7 @@ export function TodayExpenses() {
               <span className="bg-accent-grad absolute inset-y-0 left-0 w-1" aria-hidden />
               <span className="text-muted-foreground text-xs font-medium">{t("xp.incurred")}</span>
               <p
-                className="tabular text-xl font-bold"
+                className="tabular text-xl font-bold wrap-anywhere"
                 data-testid="xp-incurred"
                 data-paise={data.incurredPaise.toString()}
               >
@@ -170,7 +170,7 @@ export function TodayExpenses() {
               <span className="bg-accent-grad absolute inset-y-0 left-0 w-1" aria-hidden />
               <span className="text-muted-foreground text-xs font-medium">{t("xp.cashOut")}</span>
               <p
-                className="tabular text-xl font-bold text-red-700 dark:text-red-300"
+                className="tabular text-xl font-bold wrap-anywhere text-red-700 dark:text-red-300"
                 data-testid="xp-cashout"
                 data-paise={data.cashOutPaise.toString()}
               >
@@ -407,7 +407,7 @@ export function UnpaidExpenses() {
         <div className="flex items-center justify-between rounded-2xl bg-red-50 p-3">
           <span className="text-sm text-red-900">{t("xp.totalUnpaid")}</span>
           <span
-            className="tabular text-xl font-bold text-red-700 dark:text-red-300"
+            className="tabular text-xl font-bold wrap-anywhere text-red-700 dark:text-red-300"
             data-testid="expense-unpaid-total"
           >
             {money(total)}

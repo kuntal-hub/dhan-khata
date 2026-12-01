@@ -49,7 +49,10 @@ function Metric({
         {label}
       </span>
       <p
-        className={cn("tabular text-xl font-semibold", tone === "red" && "text-red-800")}
+        className={cn(
+          "tabular text-xl font-semibold wrap-anywhere",
+          tone === "red" && "text-red-800",
+        )}
         data-testid={testId}
         {...(paise !== undefined ? { "data-paise": paise.toString() } : {})}
       >

@@ -10,7 +10,7 @@ import { useMemo, useState, type MouseEvent } from "react";
 import { Layers, Wheat } from "lucide-react";
 import { rangeOf } from "@/components/dashboard/range";
 import { varietyName } from "@/components/entry/Variety";
-import { AdvanceSheet, LedgerTable } from "@/components/entry/PartyAccount";
+import { AdvanceSheet, EditPartySheet, LedgerTable } from "@/components/entry/PartyAccount";
 import { LazyBottomSheet as BottomSheet } from "@/components/forms/LazyBottomSheet";
 import { EmptyState, Panel, Skeleton, TxnCard } from "@/components/kit/Kit";
 import { WhatsAppButton } from "@/components/kit/WhatsApp";
@@ -221,6 +221,7 @@ function Farmer() {
   const { readOnly } = useWriteGodown();
   const business = useBusiness();
   const [advance, setAdvance] = useState(false);
+  const [editing, setEditing] = useState(false);
   const data = useLiveQuery(async () => {
     if (!id || !godown) return null;
     const party = await db().parties.get(id);
@@ -244,7 +245,16 @@ function Farmer() {
       : "";
   return (
     <div className="flex flex-col gap-4" data-testid="farmer-detail">
-      <PageTitle title={party.name} subtitle={t("farmerV.title")} back="/purchase?tab=farmers" />
+      <PageTitle
+        title={party.name}
+        subtitle={t("farmerV.title")}
+        back="/purchase?tab=farmers"
+        edit={
+          readOnly
+            ? null
+            : { onClick: () => setEditing(true), label: t("partyV2.edit"), testId: "party-edit" }
+        }
+      />
       <Panel>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
@@ -256,7 +266,7 @@ function Farmer() {
                   : t("farmerV.settled")}
             </span>
             <p
-              className={`tabular text-3xl font-semibold ${bal < 0n ? "text-red-800" : "text-forest"}`}
+              className={`tabular text-2xl font-semibold wrap-anywhere min-[400px]:text-3xl ${bal < 0n ? "text-red-800" : "text-forest"}`}
               data-testid="farmer-balance"
               data-paise={bal.toString()}
             >
@@ -300,6 +310,9 @@ function Farmer() {
           title={t("farmerV.giveAdvance")}
           onClose={() => setAdvance(false)}
         />
+      ) : null}
+      {editing ? (
+        <EditPartySheet godownId={godown._id} party={party} onClose={() => setEditing(false)} />
       ) : null}
     </div>
   );
