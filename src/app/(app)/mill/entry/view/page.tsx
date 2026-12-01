@@ -77,14 +77,14 @@ function Detail() {
             <span className="text-muted-foreground text-xs">
               {we ? t("mill.spPaid") : t("sl.received")}
             </span>
-            <p className="tabular text-xl font-semibold" data-testid="detail-paid">
+            <p className="tabular text-xl font-semibold wrap-anywhere" data-testid="detail-paid">
               {money(st.paidPaise)}
             </p>
           </div>
           <div className={we ? "rounded-xl bg-red-50 p-3" : "rounded-xl bg-emerald-50 p-3"}>
             <span className="text-xs">{we ? t("mill.spBalanceWe") : t("mill.spBalanceThey")}</span>
             <p
-              className="tabular text-xl font-semibold"
+              className="tabular text-xl font-semibold wrap-anywhere"
               data-testid="detail-due"
               data-paise={st.duePaise.toString()}
             >

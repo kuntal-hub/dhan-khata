@@ -120,7 +120,7 @@ function Detail() {
 
       <Panel title={t("veh.net")}>
         <p
-          className={`tabular text-3xl font-semibold ${row.netPaise < 0n ? "text-money-out" : "text-emerald-800"}`}
+          className={`tabular text-2xl font-semibold wrap-anywhere min-[400px]:text-3xl ${row.netPaise < 0n ? "text-money-out" : "text-emerald-800"}`}
           data-testid="trip-detail-net"
           data-paise={row.netPaise.toString()}
         >
@@ -154,12 +154,14 @@ function Detail() {
           <div className="mb-2 grid grid-cols-2 gap-3">
             <div className="bg-forest-100/60 rounded-xl p-3">
               <span className="text-muted-foreground text-xs">{t("sl.received")}</span>
-              <p className="tabular text-xl font-semibold">{money(row.income.paidPaise)}</p>
+              <p className="tabular text-xl font-semibold wrap-anywhere">
+                {money(row.income.paidPaise)}
+              </p>
             </div>
             <div className="rounded-xl bg-emerald-50 p-3">
               <span className="text-xs text-emerald-900">{t("sl.remainingDue")}</span>
               <p
-                className="tabular text-xl font-semibold text-emerald-800"
+                className="tabular text-xl font-semibold wrap-anywhere text-emerald-800"
                 data-testid="detail-due"
                 data-paise={row.income.duePaise.toString()}
               >

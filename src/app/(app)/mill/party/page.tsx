@@ -12,7 +12,7 @@ import { Printer, Scale } from "lucide-react";
 import { printHrefOf } from "@/components/reports/ReportView";
 import { todayIST } from "@/domain/dates";
 import { displayStatus } from "@/domain/v2/payments";
-import { AdvanceSheet, LedgerTable } from "@/components/entry/PartyAccount";
+import { AdvanceSheet, EditPartySheet, LedgerTable } from "@/components/entry/PartyAccount";
 import { PaymentList } from "@/components/entry/Payments";
 import { EmptyState, Panel, TxnCard } from "@/components/kit/Kit";
 import { WhatsAppButton } from "@/components/kit/WhatsApp";
@@ -33,6 +33,7 @@ function Account() {
   const { readOnly } = useWriteGodown();
   const business = useBusiness();
   const [money2, setMoney2] = useState<"IN" | "OUT" | null>(null);
+  const [editing, setEditing] = useState(false);
   const data = useLiveQuery(async () => {
     if (!id || !godown) return null;
     const party = await db().parties.get(id);
@@ -66,7 +67,16 @@ function Account() {
         : "";
   return (
     <div className="flex flex-col gap-4" data-testid="sp-account">
-      <PageTitle title={party.name} subtitle={t("mill.spAccount")} back="/mill" />
+      <PageTitle
+        title={party.name}
+        subtitle={t("mill.spAccount")}
+        back="/mill"
+        edit={
+          readOnly
+            ? null
+            : { onClick: () => setEditing(true), label: t("partyV2.edit"), testId: "party-edit" }
+        }
+      />
       <Panel>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
@@ -78,7 +88,7 @@ function Account() {
                   : t("mill.spSettled")}
             </span>
             <p
-              className={`tabular text-3xl font-semibold ${bal < 0n ? "text-red-800" : "text-emerald-800"}`}
+              className={`tabular text-2xl font-semibold wrap-anywhere min-[400px]:text-3xl ${bal < 0n ? "text-red-800" : "text-emerald-800"}`}
               data-testid="sp-balance"
               data-paise={bal.toString()}
             >
@@ -179,6 +189,9 @@ function Account() {
           title={money2 === "OUT" ? t("mill.spGive") : t("mill.spTake")}
           onClose={() => setMoney2(null)}
         />
+      ) : null}
+      {editing ? (
+        <EditPartySheet godownId={godown._id} party={party} onClose={() => setEditing(false)} />
       ) : null}
     </div>
   );

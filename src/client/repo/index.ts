@@ -52,6 +52,7 @@ export {
   type OwnerInput,
 } from "./fares";
 export { mergeVarieties } from "./varieties";
+export { updatePartyDetails, type PartyDetailsInput } from "./parties";
 export {
   findDuplicateReturn,
   saveMillReturn,

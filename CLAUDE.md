@@ -155,6 +155,8 @@ Keep this list up to date.
 - Forms: `FormShell` scrolls the first new `role="alert"` into view after Save, so give every form warning / error `role="alert"`.
 - Display helpers: `displayVehicleNumber` (domain/vehicleNumber) for any vehicle shown; `docTitle` / `docAmountPaise` (components/entry/docLabel) for mixed lists; `t()` localises every numeric placeholder; report columns that must not be summed take `noTotal`.
 - `BankAccountForm` (components/entry) is the one bank-account form (page + inline in `BankPicker`).
+- Party details (name / mobile / address) change only through `updatePartyDetails` (repo/parties.ts; keeps roles + other fields, books untouched); UI `PartyForm` (components/entry/Fields, add or edit) and `EditPartySheet` (PartyAccount) behind `PageTitle edit={{ onClick }}` on the farmer, customer, second-party and dues party pages.
+- Small screens: big amounts use `wrap-anywhere` (never overflow / cut); `MetricCard` sizes its number to the card (container units); `LedgerTable` is a stacked grid on phones, 4 columns from `sm`; base CSS pads every table cell and keeps `td.tabular` on one line (tables scroll in their box).
 
 ## Environment notes
 - Windows 11. **The Bash tool fails in this environment (fork errors). Use the PowerShell tool.**

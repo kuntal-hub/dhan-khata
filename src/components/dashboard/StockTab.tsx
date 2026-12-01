@@ -295,7 +295,7 @@ export default function StockTab() {
               <li className="flex min-h-12 items-center justify-between border-t pt-2">
                 <span className="font-semibold">{t("stk.expected")}</span>
                 <span
-                  className="tabular text-xl font-semibold"
+                  className="tabular text-xl font-semibold wrap-anywhere"
                   data-testid="stock-closing"
                   data-grams={pd.closingG.toString()}
                 >
@@ -460,7 +460,7 @@ export default function StockTab() {
                 <li className="flex min-h-12 items-center justify-between border-t pt-2">
                   <span className="font-semibold">{t("stk.closing")}</span>
                   <span
-                    className="tabular text-xl font-semibold"
+                    className="tabular text-xl font-semibold wrap-anywhere"
                     data-testid="stock-rice-closing"
                     data-grams={r.closingG.toString()}
                   >

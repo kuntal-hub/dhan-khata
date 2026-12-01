@@ -239,7 +239,7 @@ function Detail() {
           <div className="rounded-xl bg-emerald-50 p-3">
             <span className="text-xs text-emerald-900">{t("mill.collected")}</span>
             <p
-              className="tabular text-xl font-semibold text-emerald-800"
+              className="tabular text-xl font-semibold wrap-anywhere text-emerald-800"
               data-testid="detail-paid"
               data-paise={mm.collectedPaise.toString()}
             >
@@ -251,7 +251,7 @@ function Detail() {
               <span className="text-xs text-emerald-900">{t("mill.remaining")}</span>
               <p
                 key={receivable.toString()}
-                className="tabular anim-pop text-xl font-semibold text-emerald-800"
+                className="tabular anim-pop text-xl font-semibold wrap-anywhere text-emerald-800"
                 data-testid="detail-due"
                 data-paise={receivable.toString()}
               >
@@ -262,7 +262,7 @@ function Detail() {
             <div className="rounded-xl bg-amber-50 p-3">
               <span className="text-xs text-amber-900">{t("mill.refundDue")}</span>
               <p
-                className="tabular text-xl font-semibold text-amber-900"
+                className="tabular text-xl font-semibold wrap-anywhere text-amber-900"
                 data-testid="detail-due"
                 data-paise={receivable.toString()}
               >

@@ -321,6 +321,24 @@ html[lang="en"] {
   table tbody tr {
     transition: background-color 150ms ease;
   }
+  /* A gap between columns so neighbouring numbers never run into each other on a small phone;
+     numbers stay on one line (the table scrolls sideways inside its box instead). Utilities
+     such as `px-1.5` still override this. */
+  table th,
+  table td {
+    padding-inline: 0.5rem;
+  }
+  table th:first-child,
+  table td:first-child {
+    padding-inline-start: 0.25rem;
+  }
+  table th:last-child,
+  table td:last-child {
+    padding-inline-end: 0.25rem;
+  }
+  table td.tabular {
+    white-space: nowrap;
+  }
   @media (hover: hover) {
     table tbody tr:hover {
       background-color: color-mix(in oklab, var(--primary) 4%, transparent);

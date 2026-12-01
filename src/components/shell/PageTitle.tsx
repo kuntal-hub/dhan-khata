@@ -23,7 +23,8 @@ export function PageTitle({
   back?: string | true;
   actions?: ReactNode;
   subtitle?: string;
-  edit?: { href: string; label: string; testId?: string } | null;
+  /** Opens the edit form: a page (`href`) or a sheet on this page (`onClick`). */
+  edit?: { href?: string; onClick?: () => void; label: string; testId?: string } | null;
 }) {
   const t = useT();
   const router = useRouter();
@@ -44,7 +45,7 @@ export function PageTitle({
       <div className="flex min-w-0 flex-1 flex-col pt-1">
         <h1 className="flex items-center gap-2 text-xl leading-tight font-bold sm:text-2xl">
           <span className="bg-accent-grad h-6 w-1.5 shrink-0 rounded-full" aria-hidden />
-          <span className="min-w-0">{title}</span>
+          <span className="min-w-0 wrap-anywhere">{title}</span>
         </h1>
         {subtitle ? <p className="text-muted-foreground text-sm">{subtitle}</p> : null}
       </div>
@@ -52,7 +53,13 @@ export function PageTitle({
         <div className="flex shrink-0 flex-col items-end gap-2">
           {actions ? <div className="flex gap-2">{actions}</div> : null}
           {edit ? (
-            <ActionLink href={edit.href} label={edit.label} icon={Pencil} testId={edit.testId} />
+            <ActionLink
+              {...(edit.href ? { href: edit.href } : {})}
+              {...(edit.onClick ? { onClick: edit.onClick } : {})}
+              label={edit.label}
+              icon={Pencil}
+              testId={edit.testId}
+            />
           ) : null}
         </div>
       ) : null}

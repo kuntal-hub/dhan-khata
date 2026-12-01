@@ -15,7 +15,7 @@ import { ChangeDueDateSheet, DUE_LABEL, useDueWhen } from "@/components/entry/Du
 import { AddPaymentSheet } from "@/components/entry/Payments";
 import { StatusPill } from "@/components/kit/Kit";
 import { useDueWhatsApp } from "@/components/dues/DueTabs";
-import { LedgerTable } from "@/components/entry/PartyAccount";
+import { EditPartySheet, LedgerTable } from "@/components/entry/PartyAccount";
 import { LazyBottomSheet as BottomSheet } from "@/components/forms/LazyBottomSheet";
 import { Panel } from "@/components/kit/Kit";
 import { WhatsAppButton } from "@/components/kit/WhatsApp";
@@ -44,6 +44,7 @@ function PartyLedger() {
   const [paying, setPaying] = useState<"IN" | "OUT" | null>(null);
   const [payBill, setPayBill] = useState<OpenBill | null>(null);
   const [dateBill, setDateBill] = useState<OpenBill | null>(null);
+  const [editing, setEditing] = useState(false);
   const when = useDueWhen();
   const data = useLiveQuery(async () => {
     if (!id || !godown) return null;
@@ -67,7 +68,16 @@ function PartyLedger() {
     .sort()[0];
   return (
     <div className="flex flex-col gap-4" data-testid="due-party">
-      <PageTitle title={party.name} subtitle={t("dues.ledgerTitle")} back="/dues" />
+      <PageTitle
+        title={party.name}
+        subtitle={t("dues.ledgerTitle")}
+        back="/dues"
+        edit={
+          readOnly
+            ? null
+            : { onClick: () => setEditing(true), label: t("partyV2.edit"), testId: "party-edit" }
+        }
+      />
       <Panel>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
@@ -79,7 +89,7 @@ function PartyLedger() {
                   : t("mill.spSettled")}
             </span>
             <p
-              className={`tabular text-3xl font-semibold ${balance > 0n ? "text-emerald-800" : balance < 0n ? "text-red-800" : ""}`}
+              className={`tabular text-2xl font-semibold wrap-anywhere min-[400px]:text-3xl ${balance > 0n ? "text-emerald-800" : balance < 0n ? "text-red-800" : ""}`}
               data-testid="due-party-balance"
               data-paise={balance.toString()}
             >
@@ -282,6 +292,9 @@ function PartyLedger() {
             onDone={() => setPaying(null)}
           />
         </BottomSheet>
+      ) : null}
+      {editing ? (
+        <EditPartySheet godownId={godown._id} party={party} onClose={() => setEditing(false)} />
       ) : null}
     </div>
   );

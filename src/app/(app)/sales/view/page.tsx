@@ -250,7 +250,7 @@ function Detail() {
         <div className="grid grid-cols-2 gap-3">
           <div className="bg-forest-100/60 rounded-xl p-3">
             <span className="text-muted-foreground text-xs">{t("sl.received")}</span>
-            <p className="tabular text-xl font-semibold" data-testid="detail-paid">
+            <p className="tabular text-xl font-semibold wrap-anywhere" data-testid="detail-paid">
               {money(st.paidPaise)}
             </p>
           </div>
@@ -258,7 +258,7 @@ function Detail() {
             <span className="text-xs text-emerald-900">{t("sl.remainingDue")}</span>
             <p
               key={st.duePaise.toString()}
-              className="tabular anim-pop text-2xl font-semibold text-emerald-800"
+              className="tabular anim-pop text-2xl font-semibold wrap-anywhere text-emerald-800"
               data-testid="detail-due"
               data-paise={st.duePaise.toString()}
             >

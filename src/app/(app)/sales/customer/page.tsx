@@ -7,7 +7,7 @@
 import { useLiveQuery } from "dexie-react-hooks";
 import { useState } from "react";
 import { HandCoins } from "lucide-react";
-import { AdvanceSheet, LedgerTable } from "@/components/entry/PartyAccount";
+import { AdvanceSheet, EditPartySheet, LedgerTable } from "@/components/entry/PartyAccount";
 import { varietyName } from "@/components/entry/Variety";
 import { EmptyState, Panel, TxnCard } from "@/components/kit/Kit";
 import { WhatsAppButton } from "@/components/kit/WhatsApp";
@@ -31,6 +31,7 @@ function Customer() {
   const { readOnly } = useWriteGodown();
   const business = useBusiness();
   const [advance, setAdvance] = useState(false);
+  const [editing, setEditing] = useState(false);
   const data = useLiveQuery(async () => {
     if (!id || !godown) return null;
     const party = await db().parties.get(id);
@@ -57,7 +58,16 @@ function Customer() {
       : "";
   return (
     <div className="flex flex-col gap-4" data-testid="customer-detail">
-      <PageTitle title={party.name} subtitle={t("sl.customerTitle")} back="/sales?tab=customers" />
+      <PageTitle
+        title={party.name}
+        subtitle={t("sl.customerTitle")}
+        back="/sales?tab=customers"
+        edit={
+          readOnly
+            ? null
+            : { onClick: () => setEditing(true), label: t("partyV2.edit"), testId: "party-edit" }
+        }
+      />
       <Panel>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
@@ -65,7 +75,7 @@ function Customer() {
               {bal > 0n ? t("sl.theyOwe") : bal < 0n ? t("sl.advanceRecv") : t("sl.settled")}
             </span>
             <p
-              className={`tabular text-3xl font-semibold ${bal > 0n ? "text-emerald-800" : "text-forest"}`}
+              className={`tabular text-2xl font-semibold wrap-anywhere min-[400px]:text-3xl ${bal > 0n ? "text-emerald-800" : "text-forest"}`}
               data-testid="customer-balance"
               data-paise={bal.toString()}
             >
@@ -144,6 +154,9 @@ function Customer() {
           title={t("sl.takeAdvance")}
           onClose={() => setAdvance(false)}
         />
+      ) : null}
+      {editing ? (
+        <EditPartySheet godownId={godown._id} party={party} onClose={() => setEditing(false)} />
       ) : null}
     </div>
   );
