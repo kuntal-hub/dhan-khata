@@ -232,6 +232,10 @@ export const en = {
         "Someone with this name (and mobile) is already saved — pick them from the list",
       NOTEBOOK_PAID_OVER_TOTAL: "Paid can't be more than the total due",
       NOTEBOOK_OVERPAYMENT: "A payment can't be more than what is still due",
+      ADVANCE_EXCEEDED:
+        "This advance was already deducted in another purchase (maybe from another phone) — you can't deduct more than is left",
+      ADVANCE_USED:
+        "This advance was deducted in a purchase — first set 'Deduct from advance?' to No there",
     },
     api: {
       UNAUTHORIZED: "Please log in again",

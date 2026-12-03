@@ -393,6 +393,11 @@ export function Overview() {
       icon: Scale,
       label: t("dsh.farmerPayable"),
       value: { kind: "money", paise: o.farmerPayablePaise },
+      // Advances not yet deducted are shown apart, never netted (D59).
+      sub:
+        o.farmerAdvancePaise > 0n
+          ? t("adv.dashSub", { amount: money(o.farmerAdvancePaise) })
+          : undefined,
       tone: "out",
       href: "/dues?tab=payable",
     },

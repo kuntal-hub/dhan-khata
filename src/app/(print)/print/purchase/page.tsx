@@ -77,6 +77,13 @@ function PurchaseReceipt() {
               [t("fare.farmerNet"), money(st.bill.totalPaise)],
             ] as Array<[string, string]>)
           : []),
+        // Advance deducted (D59): a non-cash line, then what is left to pay in money.
+        ...(st.advancePaise > 0n
+          ? ([
+              [t("adv.less"), money(st.advancePaise)],
+              [t("adv.net"), money(st.bill.totalPaise - st.advancePaise)],
+            ] as Array<[string, string]>)
+          : []),
         ...payments.map(
           (p) =>
             [
@@ -84,7 +91,7 @@ function PurchaseReceipt() {
               money(BigInt(p.amountPaise)),
             ] as [string, string],
         ),
-        [t("rcpt.paidSoFar"), money(st.paidPaise)],
+        [t("rcpt.paidSoFar"), money(st.paidPaise - st.advancePaise)],
         [t("rcpt.dueNow"), money(st.duePaise)],
       ]}
       totalLabel={t("pur.total")}

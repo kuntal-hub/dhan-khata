@@ -26,6 +26,7 @@ import {
   type DayStatus,
   type Doc,
   type GodownSettings,
+  type Payment,
   type PushOp,
   type PushOpResult,
   type ServerVersion,
@@ -38,6 +39,12 @@ import {
   type GodownLookup,
   type Ref,
 } from "@/domain/scope";
+import {
+  advanceBillError,
+  advancePartiesOf,
+  advanceWriteError,
+  withWrite,
+} from "@/domain/v2/advance";
 import { cashEffects } from "@/domain/v2/cashbook";
 import { applyDocDerived } from "@/domain/v2/derive";
 import {
@@ -451,6 +458,12 @@ async function applyDoc(
     if (await hasDependents(db, session, current)) throw new Reject("ALREADY_LINKED");
   }
 
+  // ── Advance deductions (D59): no rupee of a party's advance is taken twice ──
+  // Re-checked here against the server's own records, so two offline devices can't together take
+  // more than was given: the later op is refused (ADVANCE_EXCEEDED / ADVANCE_USED) and waits on
+  // its device's Sync screen for the user. Nothing is changed or cut automatically.
+  await checkAdvance(db, session, incoming, current);
+
   // ── One day close per Gola and day ──
   if (!current && !isVoid && incoming.type === "DAY_CLOSE") {
     const other = await k.vouchers.findOne(
@@ -686,6 +699,49 @@ async function hasActivePayments(db: Db, session: ClientSession, d: Doc): Promis
     { session, projection: { _id: 1 } },
   );
   return p !== null;
+}
+
+/** The shared advance rules (`domain/v2/advance`) over this Gola's records of each party. */
+async function checkAdvance(
+  db: Db,
+  session: ClientSession,
+  incoming: Doc,
+  current: Doc | null,
+): Promise<void> {
+  const k = cols(db);
+  for (const partyId of advancePartiesOf(incoming, current)) {
+    const docs = await k.vouchers
+      .find(
+        {
+          godownId: incoming.godownId,
+          partyId,
+          status: "active",
+          $or: [
+            { type: "PAYMENT", "source.type": "PARTY_ADVANCE" },
+            { type: "PURCHASE", advanceAdjustment: { $exists: true } },
+          ],
+        },
+        { session },
+      )
+      .toArray();
+    const e = advanceWriteError(partyId, withWrite(docs, incoming), incoming);
+    if (e) throw new Reject(e.code, e.detail);
+  }
+  if (incoming.type === "PURCHASE" && incoming.status === "active" && incoming.advanceAdjustment) {
+    const pays = (await k.vouchers
+      .find(
+        {
+          godownId: incoming.godownId,
+          type: "PAYMENT",
+          status: "active",
+          "source.id": incoming._id,
+        },
+        { session },
+      )
+      .toArray()) as Payment[];
+    const e = advanceBillError(incoming, pays);
+    if (e) throw new Reject(e.code, e.detail);
+  }
 }
 
 async function hasDependents(db: Db, session: ClientSession, d: Doc): Promise<boolean> {

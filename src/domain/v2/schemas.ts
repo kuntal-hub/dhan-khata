@@ -115,6 +115,16 @@ export const VehicleFareSchema = z.strictObject({
 });
 export type VehicleFare = z.infer<typeof VehicleFareSchema>;
 
+/**
+ * The link between a purchase and its party's advance (DECISIONS D59): how much of the advance
+ * given earlier this purchase takes off what the farmer is owed. Worked out by the app
+ * (min(outstanding advance, what is still due)), never typed; the server checks it again.
+ */
+export const AdvanceAdjustmentSchema = z.strictObject({
+  amountPaise: PosIntStr,
+});
+export type AdvanceAdjustment = z.infer<typeof AdvanceAdjustmentSchema>;
+
 export const PurchaseSchema = z.strictObject({
   ...DocBaseShape,
   type: z.literal("PURCHASE"),
@@ -142,6 +152,11 @@ export const PurchaseSchema = z.strictObject({
   interGola: InterGolaSchema.optional(),
   /** Optional transport fare paid to the vehicle owner out of the farmer's money. */
   vehicleFare: VehicleFareSchema.optional(),
+  /**
+   * Advance deducted from this purchase (DECISIONS D59): the party's outstanding on-account
+   * advance settles this much of the farmer's bill. Non-cash and posts nothing; absent = "No".
+   */
+  advanceAdjustment: AdvanceAdjustmentSchema.optional(),
 });
 export type Purchase = z.infer<typeof PurchaseSchema>;
 

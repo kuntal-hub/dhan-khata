@@ -3,7 +3,9 @@
  * derived from the ACTIVE payments of each purchase (never stored).
  */
 import { todayIST } from "@/domain/dates";
+import { advanceBook, isAdvanceDoc, separateAdvance } from "@/domain/v2/advance";
 import {
+  advanceAdjustedOf,
   billState,
   billsOf,
   matchesPayFilter,
@@ -161,6 +163,8 @@ export interface FarmerSummary {
   amountPaise: bigint;
   /** Party balance: < 0 we owe (payable), > 0 advance given. */
   balancePaise: bigint;
+  /** Advance given and not yet deducted from a purchase (D59); part of the balance. */
+  advancePaise: bigint;
 }
 
 /** Farmers / suppliers of the Gola with their totals and current balance. */
@@ -175,14 +179,23 @@ export async function farmerSummaries(godownId: string): Promise<FarmerSummary[]
     .equals([godownId, "PURCHASE"])
     .filter((x) => x.status === "active")
     .toArray()) as Purchase[];
+  const advancePays = await d.vouchers
+    .where("[godownId+type]")
+    .equals([godownId, "PAYMENT"])
+    .filter(isAdvanceDoc)
+    .toArray();
+  const advances = advanceBook([...purchases, ...advancePays]);
   return parties
     .map((party) => {
       const mine = purchases.filter((p) => p.partyId === party._id);
+      const balancePaise = balances.get(`PARTY:${party._id}`) ?? 0n;
       return {
         party,
         qtyG: mine.reduce((s, p) => s + BigInt(p.weight.netG), 0n),
         amountPaise: mine.reduce((s, p) => s + BigInt(p.totalPaise), 0n),
-        balancePaise: balances.get(`PARTY:${party._id}`) ?? 0n,
+        balancePaise,
+        advancePaise: separateAdvance(party.roles, balancePaise, advances.get(party._id))
+          .advancePaise,
       };
     })
     .sort((a, b) =>
@@ -200,6 +213,12 @@ export interface LedgerRow {
   debitPaise: bigint;
   creditPaise: bigint;
   balancePaise: bigint;
+  /**
+   * A non-cash memo line under its purchase (D59): this much of the advance was deducted from it.
+   * Debit / credit stay 0 and the balance is unchanged (the advance and the purchase are already
+   * in the party's account), so no total counts it twice.
+   */
+  advancePaise?: bigint;
 }
 
 /** A party's ledger (every source), running balance, optional date range. */
@@ -236,9 +255,19 @@ export async function partyLedger(
       a.date === b.date ? (a.doc.createdAt < b.doc.createdAt ? -1 : 1) : a.date < b.date ? -1 : 1,
     );
   let bal = opening;
-  const out: LedgerRow[] = rows.map((r) => {
+  const out: LedgerRow[] = rows.flatMap((r) => {
     bal += r.dr - r.cr;
-    return { date: r.date, doc: r.doc, debitPaise: r.dr, creditPaise: r.cr, balancePaise: bal };
+    const row = {
+      date: r.date,
+      doc: r.doc,
+      debitPaise: r.dr,
+      creditPaise: r.cr,
+      balancePaise: bal,
+    };
+    // The advance deducted on this party's purchase: a non-cash line under it (D59).
+    const adv =
+      r.doc.type === "PURCHASE" && r.doc.partyId === partyId ? advanceAdjustedOf(r.doc) : 0n;
+    return adv > 0n ? [row, { ...row, debitPaise: 0n, creditPaise: 0n, advancePaise: adv }] : [row];
   });
   return { opening, rows: out, closing: bal };
 }

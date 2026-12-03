@@ -23,7 +23,9 @@ import {
   applyMineAsNewRevision,
   conflictOf,
   discardOp,
+  dropAdvanceDeduction,
   exportUnsynced,
+  isAdvanceRejection,
   keepServer,
   retryOp,
 } from "@/client/sync/resolve";
@@ -177,6 +179,18 @@ function OpCard({ op, i18n }: { op: OutboxRow; i18n: I18nValue }) {
               <Button variant="outline" className="h-11" onClick={() => setConfirmDiscard(true)}>
                 {t("sync.discard")}
               </Button>
+              {isAdvanceRejection(op) ? (
+                // Another phone used this advance first (D59): the user may keep the purchase
+                // without the deduction. Never done on its own.
+                <Button
+                  variant="outline"
+                  className="h-11"
+                  onClick={() => void run(() => dropAdvanceDeduction(op.seq!))}
+                  data-testid="sync-drop-advance"
+                >
+                  {t("adv.syncDrop")}
+                </Button>
+              ) : null}
             </>
           ) : null}
           {conflict ? (

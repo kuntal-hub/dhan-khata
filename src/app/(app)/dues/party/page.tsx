@@ -15,7 +15,7 @@ import { ChangeDueDateSheet, DUE_LABEL, useDueWhen } from "@/components/entry/Du
 import { AddPaymentSheet } from "@/components/entry/Payments";
 import { StatusPill } from "@/components/kit/Kit";
 import { useDueWhatsApp } from "@/components/dues/DueTabs";
-import { EditPartySheet, LedgerTable } from "@/components/entry/PartyAccount";
+import { AdvanceSummary, EditPartySheet, LedgerTable } from "@/components/entry/PartyAccount";
 import { LazyBottomSheet as BottomSheet } from "@/components/forms/LazyBottomSheet";
 import { Panel } from "@/components/kit/Kit";
 import { WhatsAppButton } from "@/components/kit/WhatsApp";
@@ -114,6 +114,7 @@ function PartyLedger() {
             />
           </div>
         </div>
+        <AdvanceSummary godownId={godown._id} partyId={party._id} />
         {readOnly ? null : (
           <div className="no-print mt-3 grid grid-cols-2 gap-2">
             <Button
@@ -263,8 +264,9 @@ function PartyLedger() {
           source={payBill.doc}
           duePaise={payBill.state.duePaise}
           direction={payBill.state.bill.direction}
-          totalPaise={payBill.state.bill.totalPaise}
-          paidPaise={payBill.state.paidPaise}
+          // After any advance deducted on the purchase (D59): net payable and cash paid.
+          totalPaise={payBill.state.bill.totalPaise - payBill.state.advancePaise}
+          paidPaise={payBill.state.paidPaise - payBill.state.advancePaise}
           {...(payBill.state.bill.sourceId !== payBill.doc._id
             ? { sourceId: payBill.state.bill.sourceId }
             : {})}

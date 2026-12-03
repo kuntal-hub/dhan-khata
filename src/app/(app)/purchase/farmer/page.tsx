@@ -10,7 +10,12 @@ import { useMemo, useState, type MouseEvent } from "react";
 import { Layers, Wheat } from "lucide-react";
 import { rangeOf } from "@/components/dashboard/range";
 import { varietyName } from "@/components/entry/Variety";
-import { AdvanceSheet, EditPartySheet, LedgerTable } from "@/components/entry/PartyAccount";
+import {
+  AdvanceSheet,
+  AdvanceSummary,
+  EditPartySheet,
+  LedgerTable,
+} from "@/components/entry/PartyAccount";
 import { LazyBottomSheet as BottomSheet } from "@/components/forms/LazyBottomSheet";
 import { EmptyState, Panel, Skeleton, TxnCard } from "@/components/kit/Kit";
 import { WhatsAppButton } from "@/components/kit/WhatsApp";
@@ -292,6 +297,7 @@ function Farmer() {
             <WhatsAppButton phone={party.phone} text={waText} className="h-12" />
           </div>
         </div>
+        <AdvanceSummary godownId={godown._id} partyId={party._id} />
       </Panel>
       <FarmerPurchases godownId={godown._id} partyId={party._id} />
       <Panel title={t("farmerV.ledger")}>

@@ -24,6 +24,11 @@ export interface Bill {
   totalPaise: bigint;
   date: string;
   dueDate?: string;
+  /**
+   * Part of the bill already settled WITHOUT cash: the party's advance a purchase took (D59).
+   * Counted as paid; never a payment, never in the cashbook.
+   */
+  advancePaise?: bigint;
 }
 
 /** Bills a document creates (a trip creates its income bill plus one bill per cost). */
@@ -32,17 +37,22 @@ export function billsOf(d: Doc): Bill[] {
   switch (d.type) {
     case "PURCHASE": {
       // The farmer is owed the total less the vehicle fare; the fare is the owner's own bill
-      // (kept second, so `billsOf(purchase)[0]` stays the farmer's bill).
+      // (kept second, so `billsOf(purchase)[0]` stays the farmer's bill). An advance deducted on
+      // the purchase settles part of the farmer's bill (D59).
       const fare = vehicleFareOf(d);
-      const farmer = bill(
-        "PURCHASE",
-        d._id,
-        "OUT",
-        (BigInt(d.totalPaise) - fare).toString(),
-        d.transactionDate,
-        d.partyId,
-        d.dueDate,
-      );
+      const adv = advanceAdjustedOf(d);
+      const farmer: Bill = {
+        ...bill(
+          "PURCHASE",
+          d._id,
+          "OUT",
+          (BigInt(d.totalPaise) - fare).toString(),
+          d.transactionDate,
+          d.partyId,
+          d.dueDate,
+        ),
+        ...(adv > 0n ? { advancePaise: adv } : {}),
+      };
       if (!d.vehicleFare || fare <= 0n) return [farmer];
       return [
         farmer,
@@ -188,6 +198,13 @@ export const vehicleFareOf = (p: Pick<Purchase, "vehicleFare">): bigint =>
 /** What the farmer of a purchase is owed: the total less the vehicle fare. */
 export const farmerNetOf = (p: Pick<Purchase, "totalPaise" | "vehicleFare">): bigint =>
   BigInt(p.totalPaise) - vehicleFareOf(p);
+/** The advance a purchase takes off the farmer's bill (0 when none, D59). */
+export const advanceAdjustedOf = (p: Pick<Purchase, "advanceAdjustment">): bigint =>
+  p.advanceAdjustment ? BigInt(p.advanceAdjustment.amountPaise) : 0n;
+/** What the farmer still gets in money: his bill less the advance deducted (D59). */
+export const netPayableOf = (
+  p: Pick<Purchase, "totalPaise" | "vehicleFare" | "advanceAdjustment">,
+): bigint => farmerNetOf(p) - advanceAdjustedOf(p);
 export const openingDueSourceId = (openingId: string, partyId: string) => `${openingId}:${partyId}`;
 
 /** Active payments that settle `sourceId` (any type). */
@@ -209,7 +226,10 @@ export function paidFor(
 
 export interface BillState {
   bill: Bill;
+  /** Everything settled: payments + the advance deducted (`advancePaise`). */
   paidPaise: bigint;
+  /** The non-cash part of `paidPaise`: advance deducted on the purchase (D59). */
+  advancePaise: bigint;
   /** total − paid (negative = paid more than the bill). */
   duePaise: bigint;
   status: PayStatus;
@@ -219,13 +239,22 @@ export interface BillState {
 }
 
 export function billState(b: Bill, payments: readonly Payment[], today: string): BillState {
-  const paid = paidFor(b, payments);
+  const advance = b.advancePaise ?? 0n;
+  const paid = paidFor(b, payments) + advance;
   const due = b.totalPaise - paid;
   const status: PayStatus = due <= 0n ? "PAID" : paid > 0n ? "PARTIAL" : "UNPAID";
   // No due date = never overdue; the due date never changes what may be paid.
   const overdue = due > 0n && !!b.dueDate && compareYmd(b.dueDate, today) < 0;
   const overdueDays = overdue && b.dueDate ? diffDays(b.dueDate, today) : 0;
-  return { bill: b, paidPaise: paid, duePaise: due, status, overdue, overdueDays };
+  return {
+    bill: b,
+    paidPaise: paid,
+    advancePaise: advance,
+    duePaise: due,
+    status,
+    overdue,
+    overdueDays,
+  };
 }
 
 /** A list filter: a status, or "OVERDUE" (the extra flag). */

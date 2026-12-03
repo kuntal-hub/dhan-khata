@@ -205,6 +205,15 @@ export function validateDocRules(d: Doc, today: string): void {
         if (BigInt(d.vehicleFare.amountPaise) > BigInt(d.totalPaise))
           fail("FARE_EXCEEDS_PURCHASE", "vehicleFare.amountPaise");
       }
+      if (d.advanceAdjustment) {
+        // An advance deduction (D59) settles the farmer's own bill: never more than it, and never
+        // on an inter-Gola transfer (no farmer, no advance).
+        if (d.interGola) fail("VALIDATION_FAILED", "advanceAdjustment");
+        const farmerNet =
+          BigInt(d.totalPaise) - (d.vehicleFare ? BigInt(d.vehicleFare.amountPaise) : 0n);
+        if (BigInt(d.advanceAdjustment.amountPaise) > farmerNet)
+          fail("ADVANCE_EXCEEDED", "advanceAdjustment.amountPaise");
+      }
       break;
     case "SALE":
       if (d.source === "MILL" && !d.sourceMillId) fail("MILL_REQUIRED");

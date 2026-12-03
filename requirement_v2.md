@@ -326,6 +326,22 @@ No other form has a due date: payment / collection sheets, mill return, final se
 
 **Existing data:** dates changed on the reminders tab before D54 were stored only in the reminder record; `pnpm fix:due-dates` (dry run by default, `--apply` to write) copies them onto their deals the same way as the `dueDate` op.
 
+### 7.5 Advance deducted from a purchase (DECISIONS D59)
+
+**Business rule.** The broker gives an advance to a farmer / supplier (an on-account `PARTY_ADVANCE` OUT payment); later the purchase is entered. On the purchase the broker chooses whether to deduct the advance. **হ্যাঁ / Yes:** it is deducted from the purchase amount. **না / No (default):** nothing is deducted; the advance stays outstanding and the purchase is due in full.
+
+**Purchase form.** Once a party is chosen, and only when its outstanding advance is > 0: "অগ্রিম দেওয়া আছে: ₹5,000 / Advance given: ₹5,000" and the toggle "অগ্রিম থেকে কাটবেন? / Deduct from advance?" (হ্যাঁ / না, default না). With Yes the app works out **adjusted = min(outstanding advance on the purchase date, what is still due on the farmer's bill)**; it is never typed. A live summary shows কেনার টাকা / Purchase amount, (বাদ: গাড়ি ভাড়া when there is a fare,) অগ্রিম বাদ / Less advance, নিট প্রদেয় / Net payable. The initial payment can't be more than the net payable. On edit the toggle can change and the deduction is worked out again (cash already paid on the purchase is counted first); reversing the purchase gives the advance back.
+
+**Accounting.** The deduction is **non-cash and posts nothing**: the advance (Dr PARTY / Cr CASH, when it was given) and the purchase (Dr STOCK / Cr PARTY) already meet in the party's one ledger account, so the party balance, cash, stock and profit are identical with Yes or No and nothing is counted twice. It is stored on the purchase as `advanceAdjustment.amountPaise` (the link purchase ↔ the party's advance, integer paise, audited with the purchase) and only decides which bill the advance settles:
+- **Yes:** the purchase counts the deduction as paid (`Bill.advancePaise`): status and remaining = purchase (less fare) − deducted − payments; the party's outstanding advance goes down by it.
+- **No:** the purchase and the advance stay apart: Due & Advance shows the farmer under অগ্রিম (the advance) **and** under দেনা (the purchase); they are never netted silently. The two rows still add up to the ledger balance.
+
+**Outstanding advance** of a party, in date order (on one day: given, then deducted, then received back): + each advance given (`PARTY_ADVANCE` OUT, incl. an overpayment kept as advance); − each deduction, which must find at least that much outstanding; − money received back on account (`PARTY_ADVANCE` IN), never below zero (more is a deposit, which the balance already shows). So an advance can only be deducted on or after the day it was given. Opening balances (`OPENING`) are not advances and can't be deducted.
+
+**Rules (device and server, shared code `domain/v2/advance.ts`):** a deduction > the bill (`ADVANCE_EXCEEDED`), on an inter-Gola transfer (`VALIDATION_FAILED`), more than is outstanding at that date or later (`ADVANCE_EXCEEDED`), or deduction + cash paid > the bill (`ADVANCE_EXCEEDED`) is refused; reversing, reducing or moving an advance a purchase took, or a back-dated receipt that would leave a deduction short, is refused (`ADVANCE_USED`: take the deduction off that purchase first). The server re-checks at sync against its own records: when two offline phones deduct the same advance, the later op is refused and waits on that phone's Sync screen (Retry / Discard / **অগ্রিম না কেটে পাঠান — Send without deducting advance**, which keeps the purchase with no deduction). Nothing is ever cut or changed automatically.
+
+**Display.** Purchase detail, print and the WhatsApp bill: "অগ্রিম বাদ / Less advance: ₹X", then "নিট প্রদেয় / Net payable: ₹Y" (the payment list and pay sheet work from the net payable). Due & Advance and the farmer / party pages: advance given, deducted in purchases and remaining per party. The party ledger / statement (screen, print, Excel) shows the deduction as a non-cash line under its purchase, with no debit / credit and the balance unchanged. Dashboard: the farmer payable card shows what we owe farmers with their outstanding advances apart.
+
 ---
 
 ## 8. Accounting model (hidden from users)
@@ -338,6 +354,8 @@ Party balance sign — **one convention everywhere: > 0 = they owe us (পাও
 |---|---|---|---|
 | Purchase (credit or not) | STOCK_PADDY | PARTY:farmer | none |
 | Payment to farmer | PARTY:farmer | CASH / BANK | on paymentDate |
+| Advance to farmer (`PARTY_ADVANCE`, OUT) | PARTY:farmer | CASH / BANK | on paymentDate |
+| Advance deducted on a purchase (§7.5) | — | — | none (posts nothing; only marks the purchase paid by the advance) |
 | Sale confirmed | PARTY:customer | SALES (+ COGS/STOCK at avg cost) | none |
 | Collection | CASH / BANK | PARTY:customer | on paymentDate |
 | Expense incurred (with person/party) | EXP:cat | PARTY:person (or EXP_PAYABLE) | none |
@@ -573,7 +591,8 @@ Date-wise summary table (each row = a day in range; also a single-day card view)
    - *Manual:* total weight with unit selector (kg/qtl/mon), optional bag count.
    - Optional deductions block (only when enabled in Settings).
 5. **Rate per quintal** (₹) → **Total amount** (auto, large, with a tappable formula `৫৬ কু. × ₹২,৪০০ = ₹১,৩৪,৪০০`).
-6. **Initial payment:** amount (0 allowed = full credit), date (default = purchase date), mode (নগদ / ব্যাংক / UPI; bank/UPI → bank account + reference).
+5a. **Advance** (only when the party has an outstanding advance): "অগ্রিম দেওয়া আছে: ₹X" + "অগ্রিম থেকে কাটবেন?" হ্যাঁ / না (default না) with the live Purchase amount / Less advance / Net payable summary (§7.5).
+6. **Initial payment:** amount (0 allowed = full credit; at most the net payable), date (default = purchase date), mode (নগদ / ব্যাংক / UPI; bank/UPI → bank account + reference).
 7. **Remaining due** (auto) and an optional **pay-by date** right under it (a reminder only; §7.4).
 8. **Notes.** Optional: storage = Gola / direct delivery (direct needs a linked sale or load).
 
@@ -632,6 +651,7 @@ A **unified view** over parties and their linked transactions and payments. It c
 
 - **Categories (tabs):** ক্রেতার পাওনা (Customer receivable) · কৃষক/সরবরাহকারীর দেনা (Farmer/supplier payable) · মিলের কাছে পাওনা (Receivable from mills) · অগ্রিম (Party advance: given and received) · অন্যান্য (Other party balances: second parties, drivers, labour…, and mills that paid too much: "মিলকে ফেরত দিতে হবে").
 - **Classification by the sign of the balance first, then the role:** > 0 (they owe us) → মিলের কাছে পাওনা for mills, ক্রেতার পাওনা for customers / vehicle customers / Golas, অগ্রিম for farmers / suppliers (advance given), else অন্যান্য; < 0 (we owe them) → দেনা for farmers / suppliers, অগ্রিম for customers (advance received), অন্যান্য for mills ("to refund") and others. A positive mill balance is never shown as দেনা.
+- **Advance apart from bills (§7.5):** a farmer / supplier with an outstanding advance (not deducted from a purchase) AND other dues has two rows, অগ্রিম (the advance) and দেনা (the rest); never netted silently. A purchase's due shows the reduced amount when an advance was deducted from it. Advance rows show advance given · deducted in purchases · remaining.
 - **Per row:** party, mobile, last transaction date, initial balance, total amount, paid, remaining, earliest due date / overdue days, WhatsApp and call buttons.
 - **Party ledger:** chronological lines from every source (purchase, sale, expense, mill dispatch/return, vehicle trip, second-party entry, opening, advance, payments) with running balance and links to the source. Date-range filter, print/share statement.
 - **Add payment / collection here:** choose which open bill(s) it settles (default FIFO oldest first, editable) or "advance". This creates the same Payment records as the source screens.

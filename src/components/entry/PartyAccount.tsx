@@ -6,12 +6,14 @@
  * advance sheet (given = OUT, received = IN).
  */
 import Link from "next/link";
+import { useLiveQuery } from "dexie-react-hooks";
 import { useState } from "react";
 import { LazyBottomSheet as BottomSheet } from "@/components/forms/LazyBottomSheet";
 import { lazyToast } from "@/components/system/IdleToaster";
 import { Button } from "@/components/ui/button";
 import { docPath } from "@/components/entry/docPath";
 import { errorKey } from "@/client/errors";
+import { partyAdvance } from "@/client/queries/advance";
 import type { LedgerRow } from "@/client/queries/purchases";
 import { payAdvance, type PaymentPart } from "@/client/repo";
 import { useI18n } from "@/i18n/I18nProvider";
@@ -64,6 +66,22 @@ export function LedgerTable({
       <div className="divide-y">
         {rows.map((r) => {
           const href = docPath(r.doc);
+          if (r.advancePaise !== undefined) {
+            // Non-cash: the advance deducted on the purchase above. No debit / credit (D59).
+            return (
+              <div
+                key={`${r.doc._id}:advance`}
+                className="bg-muted/40 grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 py-2 pl-3 text-xs"
+                data-testid={`${testId}-advance`}
+                data-paise={r.advancePaise.toString()}
+              >
+                <span className="text-muted-foreground min-w-0 wrap-anywhere">
+                  {t("adv.ledgerLine", { amount: money(r.advancePaise), number: r.doc.number })}
+                </span>
+                <span className="text-muted-foreground">{t("adv.nonCash")}</span>
+              </div>
+            );
+          }
           const label = t(`voucherType.${r.doc.type}` as TKey);
           return (
             <div
@@ -100,6 +118,39 @@ export function LedgerTable({
         })}
       </div>
     </div>
+  );
+}
+
+/**
+ * A farmer's / supplier's advance (D59): given · deducted from purchases · still outstanding.
+ * Nothing when no advance was ever given.
+ */
+export function AdvanceSummary({ godownId, partyId }: { godownId: string; partyId: string }) {
+  const { t, money } = useI18n();
+  const a = useLiveQuery(() => partyAdvance(godownId, partyId), [godownId, partyId]);
+  if (!a || a.givenPaise === 0n) return null;
+  const left = a.remainingPaise > 0n ? a.remainingPaise : 0n;
+  return (
+    <dl
+      className="mt-3 grid grid-cols-3 gap-2 rounded-xl bg-sky-50 p-3 text-sky-950 dark:bg-sky-950/60 dark:text-sky-100"
+      data-testid="party-advance"
+      data-given={a.givenPaise.toString()}
+      data-adjusted={a.adjustedPaise.toString()}
+      data-left={left.toString()}
+    >
+      {(
+        [
+          ["adv.given", a.givenPaise],
+          ["adv.adjusted", a.adjustedPaise],
+          ["adv.left", left],
+        ] as const
+      ).map(([k, v]) => (
+        <div key={k} className="min-w-0">
+          <dt className="text-xs opacity-80">{t(k)}</dt>
+          <dd className="tabular text-sm font-semibold wrap-anywhere">{money(v)}</dd>
+        </div>
+      ))}
+    </dl>
   );
 }
 

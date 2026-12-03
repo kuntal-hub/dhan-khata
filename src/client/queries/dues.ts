@@ -4,6 +4,9 @@
  *  - The remaining amount of a party IS its ledger balance (so "Due totals == ledger" always).
  *  - Bill totals / paid / earliest due / overdue come from the party's open bills (`dueBillsOf`:
  *    an order is not owed (D3); a mill dispatch is netted by its returns and final settlement).
+ *  - A farmer's / supplier's outstanding advance (given, not yet deducted from a purchase) is
+ *    its own অগ্রিম row, apart from the bills: never netted silently (D59). Rows of one party
+ *    still add up to its ledger balance.
  *  - Categories follow the balance SIGN first (> 0 they owe us, < 0 we owe them), then the
  *    party's role picks the tab (DECISIONS D41, v2.1). A mill is a debtor: a positive mill
  *    balance is "মিলের কাছে পাওনা"; a negative one (it paid too much) is "মিলকে ফেরত দিতে হবে"
@@ -14,6 +17,7 @@
  */
 import { addDays, diffDays, todayIST } from "@/domain/dates";
 import { AGING_BUCKETS, agingBucketOf, type AgingBucket } from "@/domain/aging";
+import { advanceBook, separateAdvance, type AdvanceInfo } from "@/domain/v2/advance";
 import { autoReminderState } from "@/domain/v2/dueDate";
 import { billState, dueBillsOf, millCredits, type BillState } from "@/domain/v2/payments";
 import type { Doc, Party, PartyRole, Payment, Reminder } from "@/domain/schemas";
@@ -66,8 +70,16 @@ export interface OpenBill {
 export interface PartyDue {
   party: Party;
   category: DueCategory;
-  /** Ledger balance: > 0 they owe us, < 0 we owe them. */
+  /**
+   * This row's part of the ledger balance: > 0 they owe us, < 0 we owe them. A farmer / supplier
+   * with an outstanding advance AND other dues has two rows (অগ্রিম + the rest), never netted
+   * silently (D59); the rows of a party always add up to its ledger balance.
+   */
   balancePaise: bigint;
+  /** On the advance row (or the party's only row): advance given / deducted / outstanding. */
+  advance?: AdvanceInfo;
+  /** On the other row of a split party: the outstanding advance shown on its অগ্রিম row. */
+  separateAdvancePaise?: bigint;
   /** Opening (initial) balance entered for the party, signed like the balance. */
   openingPaise: bigint;
   /** Σ bill totals of the party (active bills). */
@@ -143,6 +155,7 @@ export async function partyDues(godownId: string, today = todayIST()): Promise<P
   ]);
   const pays = bySource(docs);
   const credits = millCredits(docs);
+  const advances = advanceBook(docs);
   const bills = new Map<string, OpenBill[]>();
   const totals = new Map<string, { total: bigint; paid: bigint }>();
   const opening = new Map<string, bigint>();
@@ -175,8 +188,9 @@ export async function partyDues(godownId: string, today = todayIST()): Promise<P
   const out: PartyDue[] = [];
   for (const party of parties) {
     const bal = balances.get(`PARTY:${party._id}`) ?? 0n;
-    const category = dueCategory(party.roles, bal);
-    if (!category) continue;
+    const adv = advances.get(party._id);
+    const buySide = party.roles.includes("FARMER") || party.roles.includes("SUPPLIER");
+    const shownAdv = buySide && adv && adv.givenPaise > 0n ? { advance: adv } : {};
     const open = (bills.get(party._id) ?? []).sort((a, b) =>
       a.state.bill.date < b.state.bill.date ? -1 : 1,
     );
@@ -186,18 +200,44 @@ export async function partyDues(godownId: string, today = todayIST()): Promise<P
       .sort();
     const earliest = dues[0];
     const t = totals.get(party._id) ?? { total: 0n, paid: 0n };
-    out.push({
+    const lastDate = last.get(party._id) ? { lastDate: last.get(party._id) } : {};
+    const rest = {
       party,
-      category,
-      balancePaise: bal,
       openingPaise: opening.get(party._id) ?? 0n,
       totalPaise: t.total,
       paidPaise: t.paid,
       ...(earliest ? { earliestDue: earliest } : {}),
       overdueDays: earliest && earliest < today ? diffDays(earliest, today) : 0,
-      ...(last.get(party._id) ? { lastDate: last.get(party._id) } : {}),
+      ...lastDate,
       open,
-    });
+    };
+    // An outstanding advance stays apart from the bills it was not deducted from (D59).
+    const split = separateAdvance(party.roles, bal, adv);
+    const restCategory = dueCategory(party.roles, split.restPaise);
+    if (split.advancePaise > 0n && restCategory && restCategory !== "advance") {
+      out.push({
+        party,
+        category: "advance",
+        balancePaise: split.advancePaise,
+        ...shownAdv,
+        openingPaise: 0n,
+        totalPaise: 0n,
+        paidPaise: 0n,
+        overdueDays: 0,
+        ...lastDate,
+        open: [],
+      });
+      out.push({
+        ...rest,
+        category: restCategory,
+        balancePaise: split.restPaise,
+        separateAdvancePaise: split.advancePaise,
+      });
+      continue;
+    }
+    const category = dueCategory(party.roles, bal);
+    if (!category) continue;
+    out.push({ ...rest, category, balancePaise: bal, ...shownAdv });
   }
   return out.sort((a, b) => {
     const x = a.balancePaise < 0n ? -a.balancePaise : a.balancePaise;

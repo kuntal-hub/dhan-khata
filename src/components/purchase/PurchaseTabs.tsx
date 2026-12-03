@@ -190,7 +190,7 @@ export function FarmerList() {
                 index={i}
                 icon={Users}
                 title={r.party.name}
-                subtitle={`${t("pur.boughtQty")}: ${formatWeightNumber(r.qtyG, "QTL", o)} ${t("ui.unitQtlShort")} · ${money(r.amountPaise)}`}
+                subtitle={`${t("pur.boughtQty")}: ${formatWeightNumber(r.qtyG, "QTL", o)} ${t("ui.unitQtlShort")} · ${money(r.amountPaise)}${r.advancePaise > 0n ? ` · ${t("adv.left")} ${money(r.advancePaise)}` : ""}`}
                 {...(r.party.phone ? { date: r.party.phone } : {})}
                 amountPaise={r.balancePaise < 0n ? -r.balancePaise : r.balancePaise}
                 direction={r.balancePaise < 0n ? "OUT" : r.balancePaise > 0n ? "IN" : undefined}

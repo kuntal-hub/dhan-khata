@@ -49,6 +49,7 @@ import {
 import { createManualReminder, setReminderState } from "@/client/repo";
 import { parseAmountField } from "@/client/ui/parse";
 import { AGING_BUCKETS } from "@/domain/aging";
+import type { AdvanceInfo } from "@/domain/v2/advance";
 import { addDays, todayIST } from "@/domain/dates";
 import { isDueDateType } from "@/domain/v2/dueDate";
 import { useI18n } from "@/i18n/I18nProvider";
@@ -74,6 +75,24 @@ export function useDueWhatsApp() {
     if (balance < 0n) return t(dueDate ? "wa.pay" : "wa.payNoDate", base);
     return "";
   };
+}
+
+/** A farmer's advance (D59): given · deducted from purchases · still outstanding. */
+function AdvanceLine({ a, block }: { a: AdvanceInfo; block?: boolean }) {
+  const { t, money } = useI18n();
+  return (
+    <span
+      className={block ? "block" : undefined}
+      data-testid="due-advance-line"
+      data-left={(a.remainingPaise > 0n ? a.remainingPaise : 0n).toString()}
+    >
+      {t("adv.rowLine", {
+        given: money(a.givenPaise),
+        adjusted: money(a.adjustedPaise),
+        left: money(a.remainingPaise > 0n ? a.remainingPaise : 0n),
+      })}
+    </span>
+  );
 }
 
 function DueRow({ r, index }: { r: PartyDue; index: number }) {
@@ -102,9 +121,23 @@ function DueRow({ r, index }: { r: PartyDue; index: number }) {
         href={`/dues/party?id=${r.party._id}`}
       />
       <div className="flex flex-wrap items-center justify-between gap-2 px-1">
-        <span className="text-muted-foreground tabular text-xs">
-          {r.openingPaise !== 0n ? `${t("dues.opening")} ${money(abs(r.openingPaise))} · ` : ""}
-          {t("dues.billLine", { total: money(r.totalPaise), paid: money(r.paidPaise) })}
+        <span className="text-muted-foreground tabular min-w-0 text-xs wrap-anywhere">
+          {r.category === "advance" && r.advance ? (
+            // The advance row (D59): given · deducted from purchases · left.
+            <AdvanceLine a={r.advance} />
+          ) : (
+            <>
+              {r.openingPaise !== 0n ? `${t("dues.opening")} ${money(abs(r.openingPaise))} · ` : ""}
+              {t("dues.billLine", { total: money(r.totalPaise), paid: money(r.paidPaise) })}
+              {r.separateAdvancePaise ? (
+                <span className="block" data-testid="due-advance-apart">
+                  {t("adv.apart", { amount: money(r.separateAdvancePaise) })}
+                </span>
+              ) : r.advance && r.advance.adjustedPaise > 0n ? (
+                <AdvanceLine a={r.advance} block />
+              ) : null}
+            </>
+          )}
         </span>
         <span className="flex gap-1.5">
           {r.party.phone ? (
@@ -161,7 +194,7 @@ export function DueCategoryList({ category }: { category: DueCategory }) {
       ) : (
         <ul className="flex flex-col gap-3" data-testid={`due-list-${category}`}>
           {shown.map((r, i) => (
-            <li key={r.party._id}>
+            <li key={`${r.party._id}:${r.category}`}>
               <DueRow r={r} index={i} />
             </li>
           ))}
@@ -266,7 +299,7 @@ export function DueSummaryTab() {
         ) : (
           <ul className="flex flex-col gap-3">
             {s.top.map((r, i) => (
-              <li key={r.party._id}>
+              <li key={`${r.party._id}:${r.category}`}>
                 <DueRow r={r} index={i} />
               </li>
             ))}

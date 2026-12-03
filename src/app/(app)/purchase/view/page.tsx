@@ -80,7 +80,10 @@ function Detail() {
   const status = voided ? "VOID" : st.status;
   const o = { digits, monKg: business?.monKg };
   const bags = doc.weight.mode === "BAGS" ? (doc.weight.bags ?? []) : [];
-  const waText =
+  // Advance deducted on this purchase (D59): non-cash, counted as paid; the rest is net payable.
+  const advance = st.advancePaise;
+  const netPayable = st.bill.totalPaise - advance;
+  const payText =
     st.duePaise > 0n
       ? t(doc.dueDate ? "wa.pay" : "wa.payNoDate", {
           name: party?.name ?? "",
@@ -90,6 +93,23 @@ function Detail() {
           dueDate: doc.dueDate ? date(doc.dueDate, "short") : "",
         })
       : "";
+  const waText =
+    advance > 0n
+      ? [
+          t("adv.waBill", {
+            name: party?.name ?? "",
+            business: business?.name ?? "",
+            gola: godown.name,
+            number: doc.number,
+            total: money(st.bill.totalPaise),
+            less: money(advance),
+            net: money(netPayable),
+          }),
+          payText,
+        ]
+          .filter(Boolean)
+          .join("\n")
+      : payText;
 
   return (
     <div className="flex flex-col gap-4" data-testid="purchase-detail">
@@ -196,12 +216,51 @@ function Detail() {
             </dd>
           </dl>
         ) : null}
+        {advance > 0n ? (
+          <dl
+            className="mb-3 grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-1.5 rounded-xl bg-sky-50 p-3 text-sm text-sky-950 dark:bg-sky-950/60 dark:text-sky-100"
+            data-testid="detail-advance"
+          >
+            {doc.vehicleFare ? null : (
+              <>
+                <dt>{t("adv.purchaseAmount")}</dt>
+                <dd className="tabular text-right wrap-anywhere">{money(st.bill.totalPaise)}</dd>
+              </>
+            )}
+            <dt>{t("adv.less")}</dt>
+            <dd
+              className="tabular text-right wrap-anywhere"
+              data-testid="detail-advance-less"
+              data-paise={advance.toString()}
+            >
+              {money(advance)}
+            </dd>
+            <dt className="font-medium">{t("adv.net")}</dt>
+            <dd
+              className="tabular text-right font-semibold wrap-anywhere"
+              data-testid="detail-net-payable"
+              data-paise={netPayable.toString()}
+            >
+              {money(netPayable)}
+            </dd>
+            <dd className="col-span-2 text-xs opacity-80">{t("adv.nonCashHint")}</dd>
+          </dl>
+        ) : null}
         <div className="grid grid-cols-2 gap-3">
           <div className="bg-forest-100/60 rounded-xl p-3">
             <span className="text-muted-foreground text-xs">{t("pur.paid")}</span>
-            <p className="tabular text-xl font-semibold wrap-anywhere" data-testid="detail-paid">
+            <p
+              className="tabular text-xl font-semibold wrap-anywhere"
+              data-testid="detail-paid"
+              data-paise={st.paidPaise.toString()}
+            >
               {money(st.paidPaise)}
             </p>
+            {advance > 0n ? (
+              <p className="text-muted-foreground tabular text-xs wrap-anywhere">
+                {t("adv.paidIncl", { amount: money(advance) })}
+              </p>
+            ) : null}
           </div>
           <div className="rounded-xl bg-red-50 p-3">
             <span className="text-xs text-red-900">{t("pur.remainingDue")}</span>
@@ -238,7 +297,7 @@ function Detail() {
         <PaymentList
           payments={farmerPays}
           godownId={godown._id}
-          bill={{ totalPaise: st.bill.totalPaise, direction: "OUT", date: doc.transactionDate }}
+          bill={{ totalPaise: netPayable, direction: "OUT", date: doc.transactionDate }}
         />
       </Panel>
 
@@ -382,8 +441,8 @@ function Detail() {
           source={doc}
           duePaise={st.duePaise}
           direction="OUT"
-          totalPaise={st.bill.totalPaise}
-          paidPaise={st.paidPaise}
+          totalPaise={netPayable}
+          paidPaise={st.paidPaise - advance}
         />
       ) : null}
       {payingFare && fareSt && !voided && !readOnly && fareSt.duePaise > 0n ? (
@@ -403,7 +462,7 @@ function Detail() {
         open={reversing}
         onOpenChange={setReversing}
         title={doc.interGola ? t("sl.transferReverse") : t("pur.reverse")}
-        body={`${t("pur.reverseConfirm", { qty: `${formatWeightNumber(BigInt(doc.weight.netG), "QTL", o)} ${t("ui.unitQtlShort")}`, amount: money(BigInt(doc.totalPaise)) })}${active.length ? ` ${t("pur.reverseWithPayments", { count: count(active.length) })}` : ""}`}
+        body={`${t("pur.reverseConfirm", { qty: `${formatWeightNumber(BigInt(doc.weight.netG), "QTL", o)} ${t("ui.unitQtlShort")}`, amount: money(BigInt(doc.totalPaise)) })}${active.length ? ` ${t("pur.reverseWithPayments", { count: count(active.length) })}` : ""}${advance > 0n ? ` ${t("adv.reverseBack", { amount: money(advance) })}` : ""}`}
         confirmLabel={t("pur.reverse")}
         onConfirm={async () => {
           if (!reason.trim()) return lazyToast(t("pay.reasonRequired"), "error");

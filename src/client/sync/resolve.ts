@@ -124,6 +124,60 @@ export async function discardOp(seq: number): Promise<void> {
   emitLocalWrite();
 }
 
+/** A failed purchase op the server refused because the party's advance was already used (D59). */
+export function isAdvanceRejection(op: OutboxRow): boolean {
+  const p = op.payload as { type?: string; advanceAdjustment?: unknown } | undefined;
+  return (
+    op.status === "error" &&
+    op.entity === "voucher" &&
+    op.lastError === "ADVANCE_EXCEEDED" &&
+    p?.type === "PURCHASE" &&
+    !!p.advanceAdjustment
+  );
+}
+
+/**
+ * The user's choice for a purchase refused with ADVANCE_EXCEEDED (another phone used the same
+ * advance first, D59): keep the purchase but deduct NO advance from it, then send it again. Every
+ * queued op of the purchase and the device copy lose `advanceAdjustment`; nothing posts
+ * differently (the adjustment never posts), so only the bill's paid / due changes. Never done
+ * automatically.
+ */
+export async function dropAdvanceDeduction(seq: number): Promise<void> {
+  const d = db();
+  await d.transaction("rw", writeTables(d), async () => {
+    const op = await d.outbox.get(seq);
+    if (!op || !isAdvanceRejection(op))
+      throw new RepoError("FORBIDDEN", "not an advance rejection");
+    const strip = <T>(x: T): T => {
+      if (!x || typeof x !== "object" || !("advanceAdjustment" in x)) return x;
+      const { advanceAdjustment: _drop, ...rest } = x as T & { advanceAdjustment?: unknown };
+      return rest as T;
+    };
+    for (const o of await d.outbox.where("entityId").equals(op.entityId).toArray()) {
+      await d.outbox.update(o.seq!, {
+        payload: strip(o.payload),
+        ...(o.status === "error" ? { status: "pending" as const, lastError: undefined } : {}),
+      });
+    }
+    const mine = await d.vouchers.get(op.entityId);
+    if (mine && mine.type === "PURCHASE" && mine.advanceAdjustment) {
+      const next = strip(mine);
+      await d.vouchers.put(next);
+      await applyDocDerived(dexieDerivedStore, next, mine);
+      const ctx = await writeContext(mine.godownId);
+      await auditLocal(ctx, {
+        entity: "voucher",
+        entityId: mine._id,
+        action: "resolve",
+        rev: mine.rev,
+        reason: "drop-advance",
+      });
+    }
+  });
+  emitLocalWrite();
+}
+
 async function adoptServerCopy(op: OutboxRow): Promise<void> {
   const server = op.server as ServerVersion | undefined;
   if (!server) return;

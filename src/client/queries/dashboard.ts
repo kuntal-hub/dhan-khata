@@ -5,6 +5,7 @@
  * stock moves — nothing is stored. The all-Golas sum lives in `consolidated/dashboard.ts`.
  */
 import { addDays, todayIST } from "@/domain/dates";
+import { advanceBook, separateAdvance } from "@/domain/v2/advance";
 import { cashEffects, cashbookDayFromEffects, type CashbookDay } from "@/domain/v2/cashbook";
 import { billState, dueBillsOf, millCredits, type Direction } from "@/domain/v2/payments";
 import { businessDate, type Doc, type Party, type Payment } from "@/domain/schemas";
@@ -28,7 +29,10 @@ export interface OverviewData {
   mills: Array<{ id: string; name: string; g: bigint }>;
   /** Σ positive balances of customers / vehicle customers / Golas (mills have their own card). */
   receivablePaise: bigint;
+  /** What we owe farmers / suppliers, their outstanding advances kept apart (D59). */
   farmerPayablePaise: bigint;
+  /** Advances given to farmers / suppliers not yet deducted from a purchase (D59). */
+  farmerAdvancePaise: bigint;
   /** Σ positive mill balances: what mills owe us (v2.1). */
   millReceivablePaise: bigint;
   /** Σ |negative| mill balances: mills that paid more than they owed (to refund). */
@@ -120,6 +124,7 @@ export function emptyOverview(): OverviewData {
     mills: [],
     receivablePaise: 0n,
     farmerPayablePaise: 0n,
+    farmerAdvancePaise: 0n,
     millReceivablePaise: 0n,
     millRefundPaise: 0n,
     millSalesPaise: 0n,
@@ -217,15 +222,23 @@ export async function golaOverview(
     if (!l.account.startsWith("PARTY:")) continue;
     bal.set(l.account, (bal.get(l.account) ?? 0n) + BigInt(l.debitPaise) - BigInt(l.creditPaise));
   }
-  // পাওনা / দেনা by the SIGN of the balance; the role only picks the card (v2.1).
-  for (const [acct, v] of bal) {
+  // পাওনা / দেনা by the SIGN of the balance; the role only picks the card (v2.1). A farmer's
+  // outstanding advance is kept apart from what we owe him, as in Due & Advance (D59).
+  const advances = advanceBook(docs, to);
+  for (const [acct, total] of bal) {
     const p = parties.get(acct.slice(6));
     const roles = p?.roles ?? [];
     if (roles.includes("MILL")) {
-      if (v > 0n) o.millReceivablePaise += v;
-      else if (v < 0n) o.millRefundPaise -= v;
+      if (total > 0n) o.millReceivablePaise += total;
+      else if (total < 0n) o.millRefundPaise -= total;
       continue;
     }
+    const { advancePaise, restPaise: v } = separateAdvance(
+      roles,
+      total,
+      advances.get(acct.slice(6)),
+    );
+    o.farmerAdvancePaise += advancePaise;
     if (v > 0n && roles.some((r) => CUSTOMER_SIDE.has(r))) o.receivablePaise += v;
     if (v < 0n && (roles.includes("FARMER") || roles.includes("SUPPLIER")))
       o.farmerPayablePaise -= v;

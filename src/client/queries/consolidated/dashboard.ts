@@ -43,6 +43,7 @@ const SUM_KEYS = [
   "millPaddyG",
   "receivablePaise",
   "farmerPayablePaise",
+  "farmerAdvancePaise",
   "millReceivablePaise",
   "millRefundPaise",
   "millSalesPaise",

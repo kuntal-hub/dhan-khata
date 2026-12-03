@@ -9,6 +9,7 @@ import { v7 as uuidv7 } from "uuid";
 import { DomainError } from "@/domain/errors";
 import { dealDateOf } from "@/domain/v2/dueDate";
 import { billState, billsOf, millCredits, splitOverpayment, type Bill } from "@/domain/v2/payments";
+import { recomputeDoc } from "@/domain/v2/recompute";
 import type { Doc, Payment } from "@/domain/schemas";
 import { db } from "../db/dexie";
 import { todayIST } from "@/domain/dates";
@@ -89,6 +90,20 @@ export async function saveBillWithInitialPayment(
     const probe = billsOf(probeDoc)[0];
     if (!probe) throw new RepoError("SOURCE_MISMATCH");
     assertNotBeforeDeal(probeDoc, initial.paymentDate);
+    // With an advance deducted (D59) only the net payable is left to pay now (the draft's totals
+    // are worked out first; an invalid draft is reported by the save itself).
+    if (probe.advancePaise) {
+      let net: bigint | undefined;
+      try {
+        const real = billsOf(recomputeDoc(probeDoc))[0];
+        if (real) net = real.totalPaise - (real.advancePaise ?? 0n);
+      } catch {
+        net = undefined;
+      }
+      if (net !== undefined && BigInt(initial.amountPaise) > net) {
+        throw new RepoError("OVERPAYMENT", (BigInt(initial.amountPaise) - net).toString());
+      }
+    }
     items.push({
       draft: {
         ...initial,

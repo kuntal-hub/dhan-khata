@@ -56,7 +56,10 @@ export type DomainErrorCode =
   | "DUPLICATE_PARTY"
   // Due Notebook memo (DECISIONS D58).
   | "NOTEBOOK_PAID_OVER_TOTAL"
-  | "NOTEBOOK_OVERPAYMENT";
+  | "NOTEBOOK_OVERPAYMENT"
+  // Advance deducted from a purchase (DECISIONS D59).
+  | "ADVANCE_EXCEEDED"
+  | "ADVANCE_USED";
 
 export class DomainError extends Error {
   constructor(

@@ -41,6 +41,8 @@ import { paiseToInput } from "@/client/ui/parse";
 import { FareFields, fareStateOf, parseFare, type FareState } from "@/components/fares/FareFields";
 import { farePaymentItem } from "@/client/repo";
 import { vehicleFareSourceId } from "@/domain/v2/payments";
+import { proposedAdjustment } from "@/domain/v2/advance";
+import { advanceForPurchase } from "@/client/queries/advance";
 
 interface State {
   partyId?: string;
@@ -54,6 +56,8 @@ interface State {
   storeAt: "WAREHOUSE" | "TRANSIT";
   /** Optional vehicle fare (D56). */
   fare: FareState;
+  /** "অগ্রিম থেকে কাটবেন?" (D59): default No. */
+  deductAdvance: boolean;
 }
 
 function initial(existing?: Purchase): State {
@@ -69,6 +73,7 @@ function initial(existing?: Purchase): State {
       notes: existing.notes ?? "",
       storeAt: existing.storeAt,
       fare: fareStateOf(existing.transactionDate, existing.vehicleFare),
+      deductAdvance: !!existing.advanceAdjustment,
     };
   }
   const today = todayIST();
@@ -81,6 +86,7 @@ function initial(existing?: Purchase): State {
     notes: "",
     storeAt: "WAREHOUSE",
     fare: fareStateOf(today),
+    deductAdvance: false,
   };
 }
 
@@ -125,7 +131,28 @@ export function PurchaseForm({ godown, existing }: { godown: Godown; existing?: 
   const fare = parseFare(s.fare, s.date, bill?.totalPaise, !existing);
   // The farmer is owed the total less the vehicle fare (D56).
   const farmerNet = bill ? bill.totalPaise - fare.amountPaise : undefined;
-  const due = farmerNet !== undefined ? farmerNet - paid : undefined;
+  // The party's outstanding advance this purchase may take on its date (D59; when editing, its
+  // own deduction is given back first), and the cash already paid on it (edit only).
+  const available = useLiveQuery(
+    () => (s.partyId ? advanceForPurchase(godown._id, s.partyId, s.date, existing?._id) : 0n),
+    [godown._id, s.partyId, s.date, existing?._id],
+  );
+  const cashPaid = useLiveQuery(async () => {
+    if (!existing) return 0n;
+    const rows = await db().vouchers.where("source.id").equals(existing._id).toArray();
+    return rows.reduce(
+      (a, p) => (p.type === "PAYMENT" && p.status === "active" ? a + BigInt(p.amountPaise) : a),
+      0n,
+    );
+  }, [existing?._id]);
+  const advanceShown = !!s.partyId && ((available ?? 0n) > 0n || !!existing?.advanceAdjustment);
+  // Worked out, never typed: as much of the advance as is still due on the farmer's bill.
+  const adjusted =
+    s.deductAdvance && advanceShown && farmerNet !== undefined
+      ? proposedAdjustment(available ?? 0n, farmerNet, cashPaid ?? 0n)
+      : 0n;
+  const netPayable = farmerNet !== undefined ? farmerNet - adjusted : undefined;
+  const due = netPayable !== undefined ? netPayable - paid : undefined;
   const farePaid = useLiveQuery(async () => {
     if (!existing?.vehicleFare) return false;
     const rows = await db()
@@ -155,7 +182,12 @@ export function PurchaseForm({ godown, existing }: { godown: Godown; existing?: 
     if (payPart.error) return setError(t(payPart.error));
     if (dueCheck.error) return setError(t("errors.domain.DUE_BEFORE_DEAL"));
     if (fare.error) return setError(t(fare.error));
-    if (paid > bill.totalPaise - fare.amountPaise) return setError(t("errors.domain.OVERPAYMENT"));
+    // The advance figures are still loading (a moment after opening): never save a guess.
+    if (s.deductAdvance && (available === undefined || (existing && cashPaid === undefined)))
+      return setError(t("common.loading"));
+    // The payment now can't be more than the net payable (after the advance, D59).
+    if (paid > bill.totalPaise - fare.amountPaise - adjusted)
+      return setError(t(adjusted > 0n ? "adv.payOverNet" : "errors.domain.OVERPAYMENT"));
     setSaving(true);
     try {
       const id = existing?._id ?? newId();
@@ -177,6 +209,7 @@ export function PurchaseForm({ godown, existing }: { godown: Godown; existing?: 
         ...(existing?.linkedLoadId ? { linkedLoadId: existing.linkedLoadId } : {}),
         ...(existing?.legacyCharges ? { legacyCharges: existing.legacyCharges } : {}),
         ...(fare.fare ? { vehicleFare: fare.fare } : {}),
+        ...(adjusted > 0n ? { advanceAdjustment: { amountPaise: adjusted.toString() } } : {}),
       };
       const r = await saveBillWithInitialPayment(
         godown._id,
@@ -270,7 +303,10 @@ export function PurchaseForm({ godown, existing }: { godown: Godown; existing?: 
           roles={["FARMER", "SUPPLIER"]}
           createRole="FARMER"
           value={s.partyId}
-          onChange={(partyId) => set({ partyId })}
+          // Another party: the advance question starts again at না (D59).
+          onChange={(partyId) =>
+            set({ partyId, ...(partyId !== s.partyId ? { deductAdvance: false } : {}) })
+          }
           label={t("pur.farmer")}
           testId="purchase-party"
           error={showErrors && !s.partyId ? t("acct.required") : null}
@@ -340,6 +376,74 @@ export function PurchaseForm({ godown, existing }: { godown: Godown; existing?: 
           withPayment={!existing}
           ownerLocked={farePaid === true}
         />
+        {advanceShown ? (
+          <section
+            className="bg-card shadow-card flex flex-col gap-3 rounded-2xl border p-4"
+            data-testid="purchase-advance"
+          >
+            <p className="rounded-xl bg-sky-50 px-3 py-2 text-sm font-medium text-sky-900 dark:bg-sky-950/60 dark:text-sky-200">
+              {t("adv.has")}{" "}
+              <span
+                className="tabular wrap-anywhere"
+                data-testid="purchase-advance-available"
+                data-paise={(available ?? 0n).toString()}
+              >
+                {money(available ?? 0n)}
+              </span>
+            </p>
+            <FieldBox label={t("adv.deductQ")}>
+              <Segmented
+                label={t("adv.deductQ")}
+                value={s.deductAdvance ? "yes" : "no"}
+                options={[
+                  ["yes", t("adv.yes")],
+                  ["no", t("adv.no")],
+                ]}
+                onChange={(v) => set({ deductAdvance: v === "yes" })}
+                testId="purchase-advance-deduct"
+              />
+            </FieldBox>
+            {s.deductAdvance && bill ? (
+              <dl
+                className="tabular flex flex-col gap-1 text-sm"
+                data-testid="purchase-advance-summary"
+              >
+                <div className="flex justify-between gap-3">
+                  <dt className="text-muted-foreground">{t("adv.purchaseAmount")}</dt>
+                  <dd className="wrap-anywhere">{money(bill.totalPaise)}</dd>
+                </div>
+                {fare.amountPaise > 0n ? (
+                  <div className="flex justify-between gap-3">
+                    <dt className="text-muted-foreground">{t("fare.lessFare")}</dt>
+                    <dd className="wrap-anywhere">{money(fare.amountPaise)}</dd>
+                  </div>
+                ) : null}
+                <div className="flex justify-between gap-3">
+                  <dt className="text-muted-foreground">{t("adv.less")}</dt>
+                  <dd
+                    className="wrap-anywhere"
+                    data-testid="purchase-advance-adjusted"
+                    data-paise={adjusted.toString()}
+                  >
+                    {money(adjusted)}
+                  </dd>
+                </div>
+                <div className="flex justify-between gap-3 border-t pt-1 font-semibold">
+                  <dt>{t("adv.net")}</dt>
+                  <dd
+                    className="wrap-anywhere"
+                    data-testid="purchase-net-payable"
+                    data-paise={(netPayable ?? 0n).toString()}
+                  >
+                    {money(netPayable ?? 0n)}
+                  </dd>
+                </div>
+              </dl>
+            ) : (
+              <p className="text-muted-foreground text-xs">{t("adv.noHint")}</p>
+            )}
+          </section>
+        ) : null}
         {existing ? null : (
           <section className="bg-card shadow-card flex flex-col gap-3 rounded-2xl border p-4">
             <PaymentFields

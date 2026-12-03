@@ -199,14 +199,18 @@ const farmerLedger: ReportDef = {
     ];
     return withTotals(
       columns,
-      rows.map((r) => [
-        r.party.name,
-        r.party.phone ?? "",
-        q(r.qtyG),
-        m(r.amountPaise),
-        m(r.balancePaise < 0n ? -r.balancePaise : 0n),
-        m(r.balancePaise > 0n ? r.balancePaise : 0n),
-      ]),
+      rows.map((r) => {
+        // An outstanding advance is shown apart from what we owe, never netted (D59).
+        const rest = r.balancePaise - r.advancePaise;
+        return [
+          r.party.name,
+          r.party.phone ?? "",
+          q(r.qtyG),
+          m(r.amountPaise),
+          m(rest < 0n ? -rest : 0n),
+          m(r.advancePaise + (rest > 0n ? rest : 0n)),
+        ];
+      }),
       t,
     );
   },
@@ -711,6 +715,9 @@ const dueAdvance: ReportDef = {
       col(t("rep.c.paid"), "money"),
       col(t("rep.c.theyOwe"), "money"),
       col(t("rep.c.weOwe"), "money"),
+      // Advance given / deducted from purchases (D59); what is left is in "they owe".
+      col(t("adv.given"), "money"),
+      col(t("adv.adjusted"), "money"),
       col(t("rep.c.dueDate"), "date"),
     ];
     return withTotals(
@@ -724,6 +731,8 @@ const dueAdvance: ReportDef = {
         m(r.paidPaise),
         m(r.balancePaise > 0n ? r.balancePaise : 0n),
         m(r.balancePaise < 0n ? -r.balancePaise : 0n),
+        r.advance ? m(r.advance.givenPaise) : null,
+        r.advance ? m(r.advance.adjustedPaise) : null,
         r.earliestDue ? d(r.earliestDue) : null,
       ]),
       t,
@@ -821,19 +830,39 @@ const partyLedgerReport: ReportDef = {
     ];
     if (!opt) return { columns, rows: [], note: t("rep.pickParty") };
     const l = await partyLedger(godownId, opt, from, to);
+    // Advance deducted on a purchase (D59): a non-cash line with its own column, no debit /
+    // credit, balance unchanged. The column is there only when the period has one.
+    const adv = l.rows.some((r) => r.advancePaise !== undefined);
+    const advCells = (r?: { advancePaise?: bigint }): CellValue[] =>
+      adv ? [r?.advancePaise !== undefined ? m(r.advancePaise) : null] : [];
     const rows: CellValue[][] = [
-      [d(from), t("rep.c.opening"), "", null, null, m(l.opening)],
-      ...l.rows.map((r) => [
-        d(r.date),
-        t(`voucherType.${r.doc.type}` as TKey),
-        r.doc.number,
-        m(r.debitPaise),
-        m(r.creditPaise),
-        m(r.balancePaise),
-      ]),
+      [d(from), t("rep.c.opening"), "", null, null, ...advCells(), m(l.opening)],
+      ...l.rows.map((r) =>
+        r.advancePaise !== undefined
+          ? [
+              d(r.date),
+              t("adv.ledgerType"),
+              r.doc.number,
+              null,
+              null,
+              ...advCells(r),
+              m(r.balancePaise),
+            ]
+          : [
+              d(r.date),
+              t(`voucherType.${r.doc.type}` as TKey),
+              r.doc.number,
+              m(r.debitPaise),
+              m(r.creditPaise),
+              ...advCells(r),
+              m(r.balancePaise),
+            ],
+      ),
     ];
     return {
-      columns,
+      columns: adv
+        ? [...columns.slice(0, 5), col(t("adv.ledgerCol"), "money"), columns[5]!]
+        : columns,
       rows,
       totals: [
         t("rep.c.closing"),
@@ -841,9 +870,10 @@ const partyLedgerReport: ReportDef = {
         "",
         m(l.rows.reduce((s, r) => s + r.debitPaise, 0n)),
         m(l.rows.reduce((s, r) => s + r.creditPaise, 0n)),
+        ...(adv ? [m(l.rows.reduce((s, r) => s + (r.advancePaise ?? 0n), 0n))] : []),
         m(l.closing),
       ],
-      note: t("rep.balanceSign"),
+      note: adv ? `${t("rep.balanceSign")} ${t("adv.ledgerNote")}` : t("rep.balanceSign"),
     };
   },
 };

@@ -16,12 +16,18 @@ import { fyOf, seasonOf } from "@/domain/dates";
 import { formatVoucherNumber } from "@/domain/numbering";
 import { can } from "@/domain/rbac";
 import { assertGodownUnchanged, checkSameGodown, collectRefs } from "@/domain/scope";
+import {
+  advanceBillError,
+  advancePartiesOf,
+  advanceWriteError,
+  withWrite,
+} from "@/domain/v2/advance";
 import { cashEffects } from "@/domain/v2/cashbook";
 import { applyDocDerived } from "@/domain/v2/derive";
 import { DUE_DATE_FIELD_TYPES, checkDueDate, isDueDateType } from "@/domain/v2/dueDate";
 import { fareBillChanged, linkedDocIds, settlementGuard, validateLinks } from "@/domain/v2/links";
 import { recomputeDoc, validateDocRules } from "@/domain/v2/recompute";
-import { DocSchema, businessDate, type Doc, type DocType } from "@/domain/v2/schemas";
+import { DocSchema, businessDate, type Doc, type DocType, type Payment } from "@/domain/v2/schemas";
 import { DomainError } from "@/domain/errors";
 import { db, writeTables } from "../db/dexie";
 import { nextVoucherSeq } from "../db/meta";
@@ -134,6 +140,28 @@ async function assertRefsAndLinks(d: Doc, extra?: ReadonlyMap<string, string>): 
   } catch (e) {
     if (e instanceof DomainError) throw new RepoError(e.code, e.detail);
     throw e;
+  }
+}
+
+/**
+ * Advance deductions (D59): after the write no party's advance may be over-used (the same rule
+ * the server applies at sync), and a purchase's deduction + its cash payments fit its bill.
+ */
+async function assertAdvanceGuard(next: Doc, existing?: Doc): Promise<void> {
+  for (const partyId of advancePartiesOf(next, existing)) {
+    const docs = await db()
+      .vouchers.where("[godownId+partyId]")
+      .equals([next.godownId, partyId])
+      .toArray();
+    const e = advanceWriteError(partyId, withWrite(docs, next), next);
+    if (e) throw new RepoError(e.code, e.detail);
+  }
+  if (next.type === "PURCHASE" && next.status === "active" && next.advanceAdjustment) {
+    const pays = (await db().vouchers.where("source.id").equals(next._id).toArray()).filter(
+      (p): p is Payment => p.type === "PAYMENT" && p.status === "active",
+    );
+    const e = advanceBillError(next, pays);
+    if (e) throw new RepoError(e.code, e.detail);
   }
 }
 
@@ -346,6 +374,7 @@ export async function createInTx(
   const doc = await finalize(ctx, raw);
   await assertRefsAndLinks(doc, opts.extra);
   await assertSettlementGuard(doc);
+  await assertAdvanceGuard(doc);
   if (await d.vouchers.get(doc._id)) throw new RepoError("VALIDATION_FAILED", "duplicate id");
   await onDayCloseWritten(ctx, doc, true);
   await d.vouchers.add(doc);
@@ -435,6 +464,7 @@ async function prepareEdit(
     if (paid.some((p) => p.status === "active" && p.type === "PAYMENT"))
       throw new RepoError("LINKED_PAYMENTS", fareSource);
   }
+  await assertAdvanceGuard(next, existing);
   return next;
 }
 
@@ -476,6 +506,8 @@ export async function voidOneInTx(ctx: WriteCtx, existing: Doc, reason: string):
     updatedAt: ctx.nowIso,
     updatedBy: ctx.userId,
   });
+  // Reversing an advance that a purchase took would leave that purchase paid by nothing (D59).
+  await assertAdvanceGuard(next, existing);
   await db().vouchers.put(next);
   await applyDocDerived(dexieDerivedStore, next, existing);
   await onDayCloseWritten(ctx, next, false);
