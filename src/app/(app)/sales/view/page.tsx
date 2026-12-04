@@ -22,6 +22,7 @@ import {
 import { AddPaymentSheet, PaymentList } from "@/components/entry/Payments";
 import { varietyName } from "@/components/entry/Variety";
 import { Panel, QtyTriple, StatusPill } from "@/components/kit/Kit";
+import { ProfitCard } from "@/components/profit/ProfitCard";
 import { WhatsAppButton } from "@/components/kit/WhatsApp";
 import { Loading } from "@/components/lists/common";
 import { ConfirmDialog } from "@/components/shell/ConfirmDialog";
@@ -275,6 +276,8 @@ function Detail() {
           />
         </div>
       </Panel>
+
+      {!voided ? <ProfitCard godownId={godown._id} dealId={doc._id} /> : null}
 
       <Panel
         title={t("sl.collections")}

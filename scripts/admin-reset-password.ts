@@ -12,7 +12,7 @@ import { audit } from "@/server/changelog";
 import { closeMongo, cols, getDb } from "@/server/db";
 import { temporaryPassword } from "@/server/provision";
 import { generateRecoveryCode, hashRecoveryCode } from "@/server/recovery";
-import { updateUserRecord } from "@/server/users";
+import { signOutDevices, updateUserRecord } from "@/server/users";
 
 async function main() {
   for (const f of [".env", ".env.local"]) if (existsSync(f)) process.loadEnvFile(f);
@@ -36,6 +36,8 @@ async function main() {
   await updateUserRecord(db, user._id, () => ({
     set: { passwordHash, recoveryCodeHash, mustChangePassword: true },
   }));
+  // Every device is told why it must sign in again (D60).
+  await signOutDevices(db, { userId: user._id }, "PASSWORD_CHANGED");
   await cols(db).refreshTokens.deleteMany({ userId: user._id });
   await cols(db).loginAttempts.deleteMany({
     key: { $in: [`phone:${mobile}`, `phone:recover:${mobile}`] },

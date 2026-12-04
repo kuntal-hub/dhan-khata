@@ -124,23 +124,26 @@ export async function discardOp(seq: number): Promise<void> {
   emitLocalWrite();
 }
 
+type AdvanceFields = { type?: string; advanceAdjustment?: unknown; advanceSettlements?: unknown };
+
 /** A failed purchase op the server refused because the party's advance was already used (D59). */
 export function isAdvanceRejection(op: OutboxRow): boolean {
-  const p = op.payload as { type?: string; advanceAdjustment?: unknown } | undefined;
+  const p = op.payload as AdvanceFields | undefined;
   return (
     op.status === "error" &&
     op.entity === "voucher" &&
     op.lastError === "ADVANCE_EXCEEDED" &&
     p?.type === "PURCHASE" &&
-    !!p.advanceAdjustment
+    (!!p.advanceAdjustment || !!p.advanceSettlements)
   );
 }
 
 /**
  * The user's choice for a purchase refused with ADVANCE_EXCEEDED (another phone used the same
- * advance first, D59): keep the purchase but deduct NO advance from it, then send it again. Every
- * queued op of the purchase and the device copy lose `advanceAdjustment`; nothing posts
- * differently (the adjustment never posts), so only the bill's paid / due changes. Never done
+ * advance first, D59 / D61): keep the purchase but settle NO more advance on it than the server
+ * already holds, then send it again. Every queued op of the purchase and the device copy get the
+ * server's advance fields back (none for a purchase the server never had); nothing posts
+ * differently (a settlement never posts), so only the bill's paid / due changes. Never done
  * automatically.
  */
 export async function dropAdvanceDeduction(seq: number): Promise<void> {
@@ -149,10 +152,16 @@ export async function dropAdvanceDeduction(seq: number): Promise<void> {
     const op = await d.outbox.get(seq);
     if (!op || !isAdvanceRejection(op))
       throw new RepoError("FORBIDDEN", "not an advance rejection");
+    const server = (op.server as ServerVersion | undefined)?.doc as AdvanceFields | undefined;
+    const kept = server?.type === "PURCHASE" ? server : {};
     const strip = <T>(x: T): T => {
-      if (!x || typeof x !== "object" || !("advanceAdjustment" in x)) return x;
-      const { advanceAdjustment: _drop, ...rest } = x as T & { advanceAdjustment?: unknown };
-      return rest as T;
+      if (!x || typeof x !== "object") return x;
+      const { advanceAdjustment: _a, advanceSettlements: _s, ...rest } = x as T & AdvanceFields;
+      return {
+        ...rest,
+        ...(kept.advanceAdjustment ? { advanceAdjustment: kept.advanceAdjustment } : {}),
+        ...(kept.advanceSettlements ? { advanceSettlements: kept.advanceSettlements } : {}),
+      } as T;
     };
     for (const o of await d.outbox.where("entityId").equals(op.entityId).toArray()) {
       await d.outbox.update(o.seq!, {
@@ -161,7 +170,7 @@ export async function dropAdvanceDeduction(seq: number): Promise<void> {
       });
     }
     const mine = await d.vouchers.get(op.entityId);
-    if (mine && mine.type === "PURCHASE" && mine.advanceAdjustment) {
+    if (mine && mine.type === "PURCHASE" && (mine.advanceAdjustment || mine.advanceSettlements)) {
       const next = strip(mine);
       await d.vouchers.put(next);
       await applyDocDerived(dexieDerivedStore, next, mine);

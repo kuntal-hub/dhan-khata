@@ -31,6 +31,8 @@ export const META = {
   business: "business",
   /** Pending v1 work held by the Dexie v4 upgrade (see db/upgradeV4.ts). */
   legacyV1: "legacyV1",
+  /** Why the server ended this device's session (D60): `{ code, at }`, shown on the login page. */
+  logoutReason: "logoutReason",
 } as const;
 
 export interface SessionMeta {

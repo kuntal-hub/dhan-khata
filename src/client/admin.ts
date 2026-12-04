@@ -48,6 +48,16 @@ export const resetUserPasswordOnline = (userId: string, password: string) =>
 export const revokeDeviceOnline = (deviceId: string) =>
   authedCall("/api/admin/devices/revoke", { body: { deviceId } });
 
+/** The server's own profit of a Gola for a range (D62; compare with `serialisePeriod` here). */
+export const serverProfitOnline = (godownId: string, from?: string, to?: string) =>
+  authedCall<Record<string, string | number>>(
+    `/api/admin/profit?${new URLSearchParams({
+      godownId,
+      ...(from ? { from } : {}),
+      ...(to ? { to } : {}),
+    }).toString()}`,
+  );
+
 export interface AppSettingsDto {
   digestHour: number;
   defaultLanguage: "bn" | "en";
@@ -82,11 +92,19 @@ export const changePasswordOnline = (current: string, next: string) =>
 /** Owner: full backup JSON (one godown or all) — returns the text to download. */
 export async function backupOnline(godownId?: string): Promise<string> {
   const q = godownId ? `?godownId=${encodeURIComponent(godownId)}` : "";
-  return JSON.stringify(await authedCall<unknown>(`/api/admin/backup${q}`));
+  return JSON.stringify(
+    await authedCall<unknown>(`/api/admin/backup${q}`, { timeoutMs: LONG_CALL_MS }),
+  );
 }
 
+/** Backup / restore move a whole business: a slow phone connection gets more time. */
+const LONG_CALL_MS = 5 * 60_000;
+
 export const restoreOnline = (backup: unknown) =>
-  authedCall<{ counts: Record<string, number> }>("/api/admin/restore", { body: backup });
+  authedCall<{ counts: Record<string, number> }>("/api/admin/restore", {
+    body: backup,
+    timeoutMs: LONG_CALL_MS,
+  });
 
 // ── Integrity (§6.6) ─────────────────────────────────────────────────────────
 

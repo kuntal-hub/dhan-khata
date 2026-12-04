@@ -7,6 +7,7 @@ import { amountForWeight } from "../money";
 import { sumBig } from "../rounding";
 import { FARMER_PAYMENT_CODE } from "./accounts";
 import { assertPaymentDirection } from "./direction";
+import { advanceAdjustedOf } from "./payments";
 import { businessDate, type Doc, type WeightBlock } from "./schemas";
 import { computeBill, recomputeWeight } from "./weightBlock";
 
@@ -205,14 +206,26 @@ export function validateDocRules(d: Doc, today: string): void {
         if (BigInt(d.vehicleFare.amountPaise) > BigInt(d.totalPaise))
           fail("FARE_EXCEEDS_PURCHASE", "vehicleFare.amountPaise");
       }
-      if (d.advanceAdjustment) {
-        // An advance deduction (D59) settles the farmer's own bill: never more than it, and never
-        // on an inter-Gola transfer (no farmer, no advance).
+      if (d.advanceAdjustment || d.advanceSettlements?.length) {
+        // Advance settled on the purchase (D59 on the form, D61 later from its page) settles the
+        // farmer's own bill: all of it together never more than that bill, and never on an
+        // inter-Gola transfer (no farmer, no advance). A later settlement is dated on or after
+        // the purchase and never in the future; each has its own id.
         if (d.interGola) fail("VALIDATION_FAILED", "advanceAdjustment");
         const farmerNet =
           BigInt(d.totalPaise) - (d.vehicleFare ? BigInt(d.vehicleFare.amountPaise) : 0n);
-        if (BigInt(d.advanceAdjustment.amountPaise) > farmerNet)
-          fail("ADVANCE_EXCEEDED", "advanceAdjustment.amountPaise");
+        const ids = new Set<string>();
+        for (const s of d.advanceSettlements ?? []) {
+          if (s.date < d.transactionDate) fail("VALIDATION_FAILED", "advanceSettlements.date");
+          if (s.date > today) fail("FUTURE_DATE", "advanceSettlements.date");
+          if (ids.has(s.id)) fail("VALIDATION_FAILED", "advanceSettlements.id");
+          ids.add(s.id);
+        }
+        if (advanceAdjustedOf(d) > farmerNet)
+          fail(
+            "ADVANCE_EXCEEDED",
+            d.advanceSettlements?.length ? "advanceSettlements" : "advanceAdjustment.amountPaise",
+          );
       }
       break;
     case "SALE":

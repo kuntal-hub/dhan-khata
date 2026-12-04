@@ -12,14 +12,14 @@ import { useLiveQuery } from "dexie-react-hooks";
 import { useState } from "react";
 import { CheckCircle2 } from "lucide-react";
 import { FormShell } from "@/components/forms/FormShell";
-import { RateInput } from "@/components/money/inputs";
+import { AmountInput, RateInput } from "@/components/money/inputs";
 import { Button } from "@/components/ui/button";
 import { VoiceText } from "@/components/voice/VoiceText";
 import { db } from "@/client/db/dexie";
 import { errorKey } from "@/client/errors";
 import { useBusiness, useGodownSettings } from "@/client/hooks";
 import { newId, saveBillWithInitialPayment, type DraftOf } from "@/client/repo";
-import { parseRateField } from "@/client/ui/parse";
+import { parseAmountField, parseRateField } from "@/client/ui/parse";
 import { todayIST } from "@/domain/dates";
 import type { Godown, Purchase } from "@/domain/schemas";
 import { formatWeightNumber } from "@/domain/units";
@@ -40,7 +40,7 @@ import {
 import { paiseToInput } from "@/client/ui/parse";
 import { FareFields, fareStateOf, parseFare, type FareState } from "@/components/fares/FareFields";
 import { farePaymentItem } from "@/client/repo";
-import { vehicleFareSourceId } from "@/domain/v2/payments";
+import { laterAdvanceOf, vehicleFareSourceId } from "@/domain/v2/payments";
 import { proposedAdjustment } from "@/domain/v2/advance";
 import { advanceForPurchase } from "@/client/queries/advance";
 
@@ -56,8 +56,11 @@ interface State {
   storeAt: "WAREHOUSE" | "TRANSIT";
   /** Optional vehicle fare (D56). */
   fare: FareState;
-  /** "অগ্রিম থেকে কাটবেন?" (D59): default No. */
+  /** "অগ্রিম থেকে সমন্বয়" (D59): default No. */
   deductAdvance: boolean;
+  /** The amount to settle (D61): follows the most allowed until the user types a lower one. */
+  advanceAmount: string;
+  advanceTyped: boolean;
 }
 
 function initial(existing?: Purchase): State {
@@ -74,6 +77,9 @@ function initial(existing?: Purchase): State {
       storeAt: existing.storeAt,
       fare: fareStateOf(existing.transactionDate, existing.vehicleFare),
       deductAdvance: !!existing.advanceAdjustment,
+      // An edit keeps the amount settled before; it never grows by itself.
+      advanceAmount: paiseToInput(existing.advanceAdjustment?.amountPaise),
+      advanceTyped: !!existing.advanceAdjustment,
     };
   }
   const today = todayIST();
@@ -87,6 +93,8 @@ function initial(existing?: Purchase): State {
     storeAt: "WAREHOUSE",
     fare: fareStateOf(today),
     deductAdvance: false,
+    advanceAmount: "",
+    advanceTyped: false,
   };
 }
 
@@ -145,13 +153,33 @@ export function PurchaseForm({ godown, existing }: { godown: Godown; existing?: 
       0n,
     );
   }, [existing?._id]);
-  const advanceShown = !!s.partyId && ((available ?? 0n) > 0n || !!existing?.advanceAdjustment);
-  // Worked out, never typed: as much of the advance as is still due on the farmer's bill.
-  const adjusted =
-    s.deductAdvance && advanceShown && farmerNet !== undefined
-      ? proposedAdjustment(available ?? 0n, farmerNet, cashPaid ?? 0n)
+  // Advance settled on this purchase later from its page (D61): kept as it is by this form.
+  const later = existing ? laterAdvanceOf(existing) : 0n;
+  const advanceShown =
+    !!s.partyId && ((available ?? 0n) > 0n || !!existing?.advanceAdjustment || later > 0n);
+  // The most this form may settle: as much of the advance as is still due on the farmer's bill
+  // (D59). Proposed as it is; the user may type less, never more (D61).
+  const maxAdvance =
+    advanceShown && farmerNet !== undefined
+      ? proposedAdjustment(available ?? 0n, farmerNet, cashPaid ?? 0n, later)
       : 0n;
-  const netPayable = farmerNet !== undefined ? farmerNet - adjusted : undefined;
+  const typedAdvance = parseAmountField(s.advanceAmount, true, 1n);
+  const advanceError: string | null =
+    !s.deductAdvance || !s.advanceTyped
+      ? null
+      : typedAdvance.error
+        ? t(typedAdvance.error)
+        : typedAdvance.value !== undefined && typedAdvance.value > maxAdvance
+          ? t("adv.overMax", { max: money(maxAdvance) })
+          : null;
+  const adjusted = !s.deductAdvance
+    ? 0n
+    : !s.advanceTyped
+      ? maxAdvance
+      : advanceError || typedAdvance.value === undefined
+        ? 0n
+        : typedAdvance.value;
+  const netPayable = farmerNet !== undefined ? farmerNet - adjusted - later : undefined;
   const due = netPayable !== undefined ? netPayable - paid : undefined;
   const farePaid = useLiveQuery(async () => {
     if (!existing?.vehicleFare) return false;
@@ -185,6 +213,10 @@ export function PurchaseForm({ godown, existing }: { godown: Godown; existing?: 
     // The advance figures are still loading (a moment after opening): never save a guess.
     if (s.deductAdvance && (available === undefined || (existing && cashPaid === undefined)))
       return setError(t("common.loading"));
+    if (advanceError) return setError(advanceError);
+    // Later settlements alone may not outgrow an edited (smaller) bill.
+    if (later > 0n && later + (cashPaid ?? 0n) > bill.totalPaise - fare.amountPaise)
+      return setError(t("errors.domain.ADVANCE_EXCEEDED"));
     // The payment now can't be more than the net payable (after the advance, D59).
     if (paid > bill.totalPaise - fare.amountPaise - adjusted)
       return setError(t(adjusted > 0n ? "adv.payOverNet" : "errors.domain.OVERPAYMENT"));
@@ -210,6 +242,9 @@ export function PurchaseForm({ godown, existing }: { godown: Godown; existing?: 
         ...(existing?.legacyCharges ? { legacyCharges: existing.legacyCharges } : {}),
         ...(fare.fare ? { vehicleFare: fare.fare } : {}),
         ...(adjusted > 0n ? { advanceAdjustment: { amountPaise: adjusted.toString() } } : {}),
+        ...(existing?.advanceSettlements
+          ? { advanceSettlements: existing.advanceSettlements }
+          : {}),
       };
       const r = await saveBillWithInitialPayment(
         godown._id,
@@ -305,7 +340,12 @@ export function PurchaseForm({ godown, existing }: { godown: Godown; existing?: 
           value={s.partyId}
           // Another party: the advance question starts again at না (D59).
           onChange={(partyId) =>
-            set({ partyId, ...(partyId !== s.partyId ? { deductAdvance: false } : {}) })
+            set({
+              partyId,
+              ...(partyId !== s.partyId
+                ? { deductAdvance: false, advanceAmount: "", advanceTyped: false }
+                : {}),
+            })
           }
           label={t("pur.farmer")}
           testId="purchase-party"
@@ -403,7 +443,22 @@ export function PurchaseForm({ godown, existing }: { godown: Godown; existing?: 
                 testId="purchase-advance-deduct"
               />
             </FieldBox>
-            {s.deductAdvance && bill ? (
+            {s.deductAdvance ? (
+              <AmountInput
+                label={t("adv.amount")}
+                value={s.advanceTyped ? s.advanceAmount : paiseToInput(maxAdvance)}
+                onChange={(v) => set({ advanceAmount: v, advanceTyped: true })}
+                required
+                testId="purchase-advance-amount"
+                hint={t("adv.amountHint", { max: money(maxAdvance) })}
+              />
+            ) : null}
+            {s.deductAdvance && advanceError && !typedAdvance.error ? (
+              <p className="text-destructive text-sm" role="alert">
+                {advanceError}
+              </p>
+            ) : null}
+            {(s.deductAdvance || later > 0n) && bill ? (
               <dl
                 className="tabular flex flex-col gap-1 text-sm"
                 data-testid="purchase-advance-summary"
@@ -428,6 +483,12 @@ export function PurchaseForm({ godown, existing }: { godown: Godown; existing?: 
                     {money(adjusted)}
                   </dd>
                 </div>
+                {later > 0n ? (
+                  <div className="flex justify-between gap-3">
+                    <dt className="text-muted-foreground">{t("adv.lessLater")}</dt>
+                    <dd className="wrap-anywhere">{money(later)}</dd>
+                  </div>
+                ) : null}
                 <div className="flex justify-between gap-3 border-t pt-1 font-semibold">
                   <dt>{t("adv.net")}</dt>
                   <dd

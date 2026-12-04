@@ -52,6 +52,12 @@ export {
   type OwnerInput,
 } from "./fares";
 export { mergeVarieties } from "./varieties";
+export {
+  settleFromAdvance,
+  removeAdvanceSettlement,
+  maxSettlement,
+  type SettleInput,
+} from "./advance";
 export { updatePartyDetails, type PartyDetailsInput } from "./parties";
 export {
   findDuplicateReturn,

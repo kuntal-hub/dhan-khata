@@ -28,7 +28,8 @@ export type TVars = Record<string, string | number>;
  * `loadDictionary` (I18nProvider), and server code, print pages and tests import
  * `@/i18n/translateAll`, which registers it synchronously.
  */
-const DICTS: Partial<Record<Lang, Dictionary>> = { bn };
+// The late namespaces (`./late`) join `bn` when a screen that uses them loads.
+const DICTS: Partial<Record<Lang, Dictionary>> = { bn: bn as unknown as Dictionary };
 
 export function registerDictionary(lang: Lang, dict: Dictionary): void {
   DICTS[lang] = dict;
@@ -46,7 +47,7 @@ export async function loadDictionary(lang: Lang): Promise<void> {
 
 /** The dictionary for `lang`, or Bengali while English is still loading. */
 export function getDictionary(lang: Lang): Dictionary {
-  return DICTS[lang] ?? bn;
+  return DICTS[lang] ?? DICTS.bn!;
 }
 
 function isPlural(node: unknown): node is PluralEntry {

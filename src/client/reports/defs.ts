@@ -21,8 +21,13 @@ import { farmerSummaries, partyLedger, purchaseRows } from "../queries/purchases
 import { fareRows, vehicleOwnerSummaries } from "../queries/fares";
 import { customerSummaries, saleRows } from "../queries/sales";
 import { pnlByPeriod, tripRows, vehicleSummaries } from "../queries/vehicles";
+import { golaProfit, profitView } from "../queries/profit";
+import type { PeriodProfit } from "@/domain/v2/profit";
 import { autoTotals, type CellValue, type Column, type ReportModel } from "./model";
 import { displayVehicleNumber } from "@/domain/vehicleNumber";
+import { registerLateStrings } from "@/i18n/late";
+
+registerLateStrings();
 
 export type T = (key: TKey, vars?: Record<string, string | number>) => string;
 
@@ -1416,25 +1421,198 @@ const dailyOverview: ReportDef = {
 };
 
 /**
- * Gross profit in a range = SALES + MILL_SALES − MILL_DEDUCTION − COGS (ledger lines, v2.1).
- * Paddy delivered to mills is income; a mill's final-settlement cut reduces it.
+ * Gross profit in a range = sales (paddy to mills included, less their returns and cuts) − cost
+ * of the goods sold at weighted average: the profit analysis's figure (DECISIONS D62), so every
+ * screen and report shows the same number.
  */
 async function grossProfit(godownId: string, from: string, to: string): Promise<bigint> {
-  const credit = async (account: string) =>
-    (
-      await db()
-        .ledgerLines.where("[godownId+account+date]")
-        .between([godownId, account, from], [godownId, account, to], true, true)
-        .toArray()
-    ).reduce((s, l) => s + BigInt(l.creditPaise) - BigInt(l.debitPaise), 0n);
-  // MILL_DEDUCTION is a debit (it reduces income), so its credit-minus-debit is negative.
-  return (
-    (await credit("SALES")) +
-    (await credit("MILL_SALES")) +
-    (await credit("MILL_DEDUCTION")) +
-    (await credit("COGS"))
-  );
+  return (await golaProfit(godownId, from, to)).grossPaise;
 }
+
+// ── Profit analysis (DECISIONS D62) ──────────────────────────────────────────────────────────
+
+/** The period's lines, top to bottom, as on the Profit tab. */
+function profitLines(p: PeriodProfit, t: T): CellValue[][] {
+  return [
+    [t("prf.sales"), m(p.salesPaise)],
+    [t("prf.cogs"), m(-p.cogsPaise)],
+    [t("prf.gross"), m(p.grossPaise)],
+    [t("prf.directAll"), m(-p.directPaise)],
+    [t("prf.stockAdj"), m(p.stockAdjPaise)],
+    [t("prf.trading"), m(p.tradingPaise)],
+    [t("prf.general"), m(-p.generalExpensePaise)],
+    [t("prf.cashDiff"), m(p.cashDiffPaise)],
+    [t("prf.net"), m(p.netPaise)],
+    [t("prf.vehicle"), m(p.vehicle.netPaise)],
+    [t("prf.total"), m(p.totalPaise)],
+  ];
+}
+
+const profitSummary: ReportDef = {
+  id: "profit-summary",
+  section: "dashboard",
+  title: "rep.r.profit-summary",
+  period: "range",
+  async build({ godownId, from, to, t }) {
+    const p = await golaProfit(godownId, from, to);
+    return {
+      columns: [col(t("rep.c.item")), col(t("rep.c.amount"), "money")],
+      rows: profitLines(p, t),
+      note: t("prf.howNote"),
+    };
+  },
+};
+
+async function names(godownId: string) {
+  const [parties, varieties] = await Promise.all([
+    db().parties.where("godownId").equals(godownId).toArray(),
+    db().varieties.where("godownId").equals(godownId).toArray(),
+  ]);
+  return {
+    party: new Map(parties.map((p) => [p._id, p.name] as const)),
+    variety: new Map(varieties.map((v) => [v._id, v] as const)),
+  };
+}
+
+const productLabel = (t: T, product: string, variety: Variety | undefined) =>
+  [t(`sl.${product}` as TKey), vName(variety, t)].filter(Boolean).join(" · ");
+
+const profitSales: ReportDef = {
+  id: "profit-sales",
+  section: "dashboard",
+  title: "rep.r.profit-sales",
+  period: "range",
+  async build({ godownId, from, to, t }) {
+    const [{ deals }, nm] = await Promise.all([profitView(godownId, from, to), names(godownId)]);
+    const columns = [
+      col(t("rep.c.date"), "date"),
+      col(t("rep.c.number")),
+      col(t("rep.c.party")),
+      col(t("prf.product")),
+      col(t("rep.c.qty"), "qty"),
+      col(t("prf.saleAmount"), "money"),
+      col(t("prf.cogs"), "money"),
+      col(t("prf.direct"), "money"),
+      col(t("prf.profit"), "money"),
+      { ...col(t("prf.perQtl"), "money"), noTotal: true },
+    ];
+    const rows = [...deals]
+      .sort((a, b) => (a.deal.date < b.deal.date ? -1 : a.deal.date > b.deal.date ? 1 : 0))
+      .map((r) => [
+        d(r.deal.date),
+        `${r.deal.number}${r.deal.provisional ? ` (${t("prf.provisionalShort")})` : ""}`,
+        nm.party.get(r.deal.partyId) ?? "",
+        productLabel(t, r.deal.product, nm.variety.get(r.deal.varietyId)),
+        q(r.qtyG),
+        m(r.salePaise),
+        m(r.cogsPaise),
+        m(r.directPaise),
+        m(r.profitPaise),
+        r.profitPerQtl !== undefined ? m(r.profitPerQtl) : null,
+      ]);
+    return withTotals(columns, rows, t, { note: t("prf.howNote") });
+  },
+};
+
+const profitParty: ReportDef = {
+  id: "profit-party",
+  section: "dashboard",
+  title: "rep.r.profit-party",
+  period: "range",
+  async build({ godownId, from, to, t }) {
+    const [{ byParty }, nm] = await Promise.all([profitView(godownId, from, to), names(godownId)]);
+    const columns = [
+      col(t("rep.c.party")),
+      col(t("rep.c.qty"), "qty"),
+      col(t("prf.saleAmount"), "money"),
+      col(t("prf.cogs"), "money"),
+      col(t("prf.direct"), "money"),
+      col(t("prf.profit"), "money"),
+    ];
+    const rows = byParty.map((g) => [
+      nm.party.get(g.key) ?? "",
+      q(g.qtyG),
+      m(g.salePaise),
+      m(g.cogsPaise),
+      m(g.directPaise),
+      m(g.profitPaise),
+    ]);
+    return withTotals(columns, rows, t);
+  },
+};
+
+const profitProduct: ReportDef = {
+  id: "profit-product",
+  section: "dashboard",
+  title: "rep.r.profit-product",
+  period: "range",
+  async build({ godownId, from, to, t }) {
+    const [{ byProduct }, nm] = await Promise.all([
+      profitView(godownId, from, to),
+      names(godownId),
+    ]);
+    const columns = [
+      col(t("prf.product")),
+      col(t("rep.c.qty"), "qty"),
+      col(t("prf.saleAmount"), "money"),
+      col(t("prf.cogs"), "money"),
+      col(t("prf.direct"), "money"),
+      col(t("prf.profit"), "money"),
+    ];
+    const rows = byProduct.map((g) => {
+      const [product, varietyId] = g.key.split("|");
+      return [
+        productLabel(t, product ?? "", nm.variety.get(varietyId ?? "")),
+        q(g.qtyG),
+        m(g.salePaise),
+        m(g.cogsPaise),
+        m(g.directPaise),
+        m(g.profitPaise),
+      ];
+    });
+    return withTotals(columns, rows, t);
+  },
+};
+
+const profitGolas: ReportDef = {
+  id: "profit-golas",
+  section: "dashboard",
+  title: "rep.r.profit-golas",
+  period: "range",
+  business: true,
+  async build({ godownIds, golaName, from, to, t }) {
+    const columns = [
+      col(t("rep.c.gola")),
+      col(t("prf.sales"), "money"),
+      col(t("prf.cogs"), "money"),
+      col(t("prf.trading"), "money"),
+      col(t("prf.general"), "money"),
+      col(t("prf.net"), "money"),
+      col(t("prf.vehicle"), "money"),
+      col(t("prf.total"), "money"),
+    ];
+    const rows: CellValue[][] = [];
+    for (const g of godownIds) {
+      const p = await golaProfit(g, from, to);
+      rows.push([
+        golaName(g),
+        m(p.salesPaise),
+        m(p.cogsPaise),
+        m(p.tradingPaise),
+        m(p.generalExpensePaise),
+        m(p.netPaise),
+        m(p.vehicle.netPaise),
+        m(p.totalPaise),
+      ]);
+    }
+    return {
+      columns,
+      rows,
+      totals: autoTotals(columns, rows, t("rep.combined")),
+      note: t("rep.combinedNote"),
+    };
+  },
+};
 
 function monthsOf(from: string, to: string): Array<{ key: string; from: string; to: string }> {
   const out: Array<{ key: string; from: string; to: string }> = [];
@@ -1632,6 +1810,11 @@ export const REPORTS: readonly ReportDef[] = [
   secondParty,
   rangeSummary,
   monthlySummary,
+  profitSummary,
+  profitSales,
+  profitParty,
+  profitProduct,
+  profitGolas,
   golaWise,
   combined,
   dailyOverview,

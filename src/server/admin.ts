@@ -15,6 +15,7 @@ import { GodownRoleSchema, type Doc } from "@/domain/schemas";
 import { mergePrefChanges, type PrefValues } from "@/domain/userPrefs";
 import { PrefChangeSchema } from "@/domain/userPrefsSchema";
 import { serializeDerived } from "@/domain/v2/derive";
+import { PROFIT_DOC_TYPES, periodProfit, profitBook, serialisePeriod } from "@/domain/v2/profit";
 import { replayDocs } from "@/domain/v2/replay";
 import { hashPassword, publicUser, verifyPassword } from "./auth";
 import { audit, logChanges, type ChangeEntry } from "./changelog";
@@ -23,7 +24,13 @@ import { cols, getMongoClient, type ChangeLogDoc, type UserDoc } from "./db";
 import { ApiError } from "./http";
 import { getAppSettings } from "./push";
 import { godownIdsFor } from "./rbac";
-import { createUser, revokeDevice, setGodownAccess, updateUserRecord } from "./users";
+import {
+  createUser,
+  revokeDevice,
+  setGodownAccess,
+  signOutDevices,
+  updateUserRecord,
+} from "./users";
 
 export function assertOwner(user: UserDoc): void {
   if (!user.isOwner || !user.active) throw new ApiError(403, "FORBIDDEN");
@@ -102,6 +109,31 @@ export async function serverIntegrity(
     balanced: tb.balanced,
     voucherCount: vouchers.filter((v) => v.status === "active").length,
     repostMismatches: repostMismatches(vouchers as Doc[], wire),
+  };
+}
+
+// ── Profit analysis (D62) ───────────────────────────────────────────────────
+
+/**
+ * The server's own profit of one Gola for a range, from the server's copy of its documents and
+ * the same pure engine the devices run (`domain/v2/profit`): a device can compare its figures
+ * with it. Not for the `entry` role.
+ */
+export async function serverProfit(
+  db: Db,
+  user: UserDoc,
+  godownId: string,
+  from?: string,
+  to?: string,
+): Promise<Record<string, string | number>> {
+  await assertGodownAccess(db, user, godownId);
+  if (roleIn(user, godownId) === "entry") throw new ApiError(403, "FORBIDDEN");
+  const docs = (await cols(db)
+    .vouchers.find({ godownId, type: { $in: [...PROFIT_DOC_TYPES] } })
+    .toArray()) as Doc[];
+  return {
+    godownId,
+    ...serialisePeriod(periodProfit(profitBook(docs), from, to)),
   };
 }
 
@@ -294,6 +326,8 @@ export async function resetUserPassword(db: Db, owner: UserDoc, userId: string, 
     { _id: userId, businessId: owner.businessId },
     { $set: { passwordHash: await hashPassword(password) } },
   );
+  // The user's devices sign in again with the new password, told why (D60).
+  await signOutDevices(db, { userId }, "PASSWORD_CHANGED");
   await audit(db, undefined, {
     userId: owner._id,
     deviceId: "server",
@@ -381,6 +415,8 @@ export async function changeMyPassword(
     set: { passwordHash, passwordChangedAt: new Date().toISOString() },
     unset: ["mustChangePassword"],
   }));
+  // My other devices sign in again with the new password (told why); this one stays (D60).
+  await signOutDevices(db, { userId: user._id, exceptDeviceId: deviceId }, "PASSWORD_CHANGED");
   await audit(db, undefined, {
     userId: user._id,
     deviceId,

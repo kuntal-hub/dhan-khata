@@ -20,6 +20,7 @@ import {
   advanceBillError,
   advancePartiesOf,
   advanceWriteError,
+  takesAdvance,
   withWrite,
 } from "@/domain/v2/advance";
 import { cashEffects } from "@/domain/v2/cashbook";
@@ -156,7 +157,7 @@ async function assertAdvanceGuard(next: Doc, existing?: Doc): Promise<void> {
     const e = advanceWriteError(partyId, withWrite(docs, next), next);
     if (e) throw new RepoError(e.code, e.detail);
   }
-  if (next.type === "PURCHASE" && next.status === "active" && next.advanceAdjustment) {
+  if (next.type === "PURCHASE" && next.status === "active" && takesAdvance(next)) {
     const pays = (await db().vouchers.where("source.id").equals(next._id).toArray()).filter(
       (p): p is Payment => p.type === "PAYMENT" && p.status === "active",
     );

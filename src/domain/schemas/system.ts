@@ -47,6 +47,17 @@ export const DeviceSchema = z.strictObject({
   lastSeenAt: IsoTimestamp,
   userAgent: z.string().max(400),
   revokedAt: IsoTimestamp.optional(),
+  /**
+   * The device was signed out by its user (another device, "log out all devices"), a password
+   * change, or the operator (D60): tokens issued before `at` are refused with `reason`, until the
+   * device signs in again (login clears it). Its local data is never touched.
+   */
+  signOut: z
+    .strictObject({
+      at: IsoTimestamp,
+      reason: z.enum(["SESSION_REVOKED", "PASSWORD_CHANGED"]),
+    })
+    .optional(),
 });
 export type Device = z.infer<typeof DeviceSchema>;
 

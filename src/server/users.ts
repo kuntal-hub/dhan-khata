@@ -148,12 +148,16 @@ export async function registerDevice(
   const now = new Date().toISOString();
   const existing = await k.devices.findOne({ _id: deviceId });
   if (existing) {
-    if (existing.revokedAt) throw new ApiError(401, "DEVICE_REVOKED");
+    // Signing in again (with the password) ends an earlier sign-out of this device (D60).
     await k.devices.updateOne(
       { _id: deviceId },
-      { $set: { userId, label, userAgent: userAgent.slice(0, 400), lastSeenAt: now } },
+      {
+        $set: { userId, label, userAgent: userAgent.slice(0, 400), lastSeenAt: now },
+        $unset: { revokedAt: "", signOut: "" },
+      },
     );
-    return { ...existing, userId, label, lastSeenAt: now };
+    const { revokedAt: _r, signOut: _s, ...rest } = existing;
+    return { ...rest, userId, label, lastSeenAt: now };
   }
   const counter = await k.counters.findOneAndUpdate(
     { _id: "deviceCode" },
@@ -174,17 +178,43 @@ export async function registerDevice(
   return device;
 }
 
-export async function revokeDevice(db: Db, deviceId: string, byUserId: string): Promise<void> {
-  await cols(db).devices.updateOne(
-    { _id: deviceId },
-    { $set: { revokedAt: new Date().toISOString() } },
+/**
+ * Sign devices out (D60): each must sign in again (its local data and unsent entries are kept).
+ * Its refresh tokens are deleted and access tokens issued before now are refused with `reason`.
+ * `filter`: one device, or every device of a user but one (`exceptDeviceId`).
+ */
+export async function signOutDevices(
+  db: Db,
+  filter: { deviceId: string } | { userId: string; exceptDeviceId?: string },
+  reason: "SESSION_REVOKED" | "PASSWORD_CHANGED",
+): Promise<string[]> {
+  const k = cols(db);
+  const q =
+    "deviceId" in filter
+      ? { _id: filter.deviceId }
+      : {
+          userId: filter.userId,
+          ...(filter.exceptDeviceId ? { _id: { $ne: filter.exceptDeviceId } } : {}),
+        };
+  const ids = (await k.devices.find(q, { projection: { _id: 1 } }).toArray()).map((d) => d._id);
+  if (ids.length === 0) return [];
+  await k.devices.updateMany(
+    { _id: { $in: ids } },
+    { $set: { signOut: { at: new Date().toISOString(), reason } } },
   );
+  await k.refreshTokens.deleteMany({ deviceId: { $in: ids } });
+  return ids;
+}
+
+/** Sign out one device (from the sessions screen or by the owner). It can sign in again. */
+export async function revokeDevice(db: Db, deviceId: string, byUserId: string): Promise<void> {
+  await signOutDevices(db, { deviceId }, "SESSION_REVOKED");
   await audit(db, undefined, {
     userId: byUserId,
     deviceId,
     entity: "device",
     entityId: deviceId,
-    action: "edit",
-    detail: "revoked",
+    action: "logout",
+    detail: "SESSION_REVOKED",
   });
 }

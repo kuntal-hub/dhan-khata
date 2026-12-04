@@ -311,22 +311,33 @@ describe("push / pull", () => {
     expect(nonZero(await godownBalances(GA))).toEqual(nonZero(await serverBalances(GA)));
   });
 
-  it("refresh token rotation: a reused (stolen) refresh token revokes the family", async () => {
+  it("refresh token renewal: an old (already renewed) token still works, nothing is killed (D60)", async () => {
     const dev = await new TestDevice("sync-rot").reset();
     await dev.login(OWNER.phone, OWNER.password);
     const oldCookie = dev.jar.get("dk_rt")!;
-    dev.dropAccessToken();
-    await dev.sync(); // refresh → rotated
-    expect(dev.jar.get("dk_rt")).not.toBe(oldCookie);
-    // Replay the old token well after the grace window.
     const mdb = await getDb();
+    // A day-old token is renewed on its next use.
     await cols(mdb).refreshTokens.updateMany(
       {},
+      { $set: { createdAt: new Date(Date.now() - 25 * 3_600_000) } },
+    );
+    dev.dropAccessToken();
+    await dev.sync();
+    const renewed = dev.jar.get("dk_rt")!;
+    expect(renewed).not.toBe(oldCookie);
+    // The phone lost that response (old cookie still there) and comes back a minute later.
+    await cols(mdb).refreshTokens.updateMany(
+      { usedAt: { $exists: true } },
       { $set: { usedAt: new Date(Date.now() - 60_000) } },
     );
     dev.jar.set("dk_rt", oldCookie);
     dev.dropAccessToken();
-    await expect(dev.sync()).rejects.toMatchObject({ code: "REFRESH_REUSED" });
+    await dev.sync();
+    expect(dev.jar.get("dk_rt")).not.toBe(oldCookie);
+    // The token it never received is still good too.
+    dev.jar.set("dk_rt", renewed);
+    dev.dropAccessToken();
+    await dev.sync();
   });
 
   it("masters: non-overlapping field edits merge; overlapping keep the server value", async () => {

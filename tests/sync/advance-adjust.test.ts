@@ -13,8 +13,14 @@ import { getSession } from "@/client/db/meta";
 import { partyAdvance } from "@/client/queries/advance";
 import { godownBalances } from "@/client/queries/ledger";
 import { paymentsOf, stateOf } from "@/client/queries/purchases";
-import { newId, payAdvance, saveBillWithInitialPayment, upsertMaster } from "@/client/repo";
-import { dropAdvanceDeduction, isAdvanceRejection } from "@/client/sync/resolve";
+import {
+  newId,
+  payAdvance,
+  saveBillWithInitialPayment,
+  settleFromAdvance,
+  upsertMaster,
+} from "@/client/repo";
+import { dropAdvanceDeduction, isAdvanceRejection, keepServer } from "@/client/sync/resolve";
 import { accessToken } from "@/client/sync/transport";
 import { addDays, todayIST } from "@/domain/dates";
 import type { Doc, DocOf, PushResponse } from "@/domain/schemas";
@@ -210,5 +216,109 @@ describe("advance adjustment sync", () => {
     expect(body.results[0]).toMatchObject({ result: "rejected", reason: "ADVANCE_USED" });
     const s = (await serverDocs()).find((d) => d._id === adv._id)!;
     expect(s.status).toBe("active");
+  });
+});
+
+describe("later settlements from the purchase page (D61)", () => {
+  const settle = (id: string, rs: bigint) =>
+    settleFromAdvance(GA, id, { date: TODAY, amountPaise: rs * RS });
+  const settlements = async (id: string) =>
+    ((await serverDocs()).find((d) => d._id === id) as DocOf<"PURCHASE">).advanceSettlements;
+
+  it("a settlement reaches the server and the other device; the books are unchanged", async () => {
+    d1.use();
+    const X = (await upsertMaster(GA, "party", { name: "Kanai", roles: ["FARMER"] }))._id;
+    await payAdvance(GA, X, "OUT", {
+      amountPaise: (5_000n * RS).toString(),
+      paymentDate: D1,
+      mode: "CASH",
+    });
+    const id = await buy(X, 480_000n);
+    await d1.sync();
+    const before = nonZero(await serverBalances(GA));
+    d1.use();
+    await settle(id, 4_000n);
+    await d1.sync();
+    expect(await db().outbox.count()).toBe(0);
+    expect(await settlements(id)).toHaveLength(1);
+    // Non-cash: the server's books did not move.
+    expect(nonZero(await serverBalances(GA))).toEqual(before);
+    expect(advanceOf(X, await serverDocs())).toMatchObject({
+      adjustedPaise: 4_000n * RS,
+      remainingPaise: 1_000n * RS,
+    });
+    await d2.sync();
+    d2.use();
+    expect(await due(id)).toBe(8_000n * RS);
+    expect((await partyAdvance(GA, X)).remainingPaise).toBe(1_000n * RS);
+  });
+
+  it("two offline phones settle the same advance on two purchases: the server refuses the second", async () => {
+    d1.use();
+    const X = (await upsertMaster(GA, "party", { name: "Tapan", roles: ["FARMER"] }))._id;
+    await payAdvance(GA, X, "OUT", {
+      amountPaise: (5_000n * RS).toString(),
+      paymentDate: D1,
+      mode: "CASH",
+    });
+    const a = await buy(X, 480_000n);
+    const b = await buy(X, 480_000n);
+    await d1.sync();
+    await d2.sync();
+
+    d1.use();
+    await settle(a, 4_000n);
+    d2.use();
+    await settle(b, 3_000n); // it still saw 5,000 free
+    await d1.sync();
+    await d2.sync();
+    d2.use();
+    const rejected = (await db().outbox.toArray()).find((o) => o.entityId === b)!;
+    expect(rejected).toMatchObject({ status: "error", lastError: "ADVANCE_EXCEEDED" });
+    expect(isAdvanceRejection(rejected)).toBe(true);
+    // Never fixed on its own: the server kept b without it, the phone keeps its own copy.
+    expect(await settlements(a)).toHaveLength(1);
+    expect(await settlements(b)).toBeUndefined();
+    expect(((await db().vouchers.get(b)) as DocOf<"PURCHASE">).advanceSettlements).toHaveLength(1);
+
+    // The user's choice: send without the settlement.
+    await dropAdvanceDeduction(rejected.seq!);
+    expect(((await db().vouchers.get(b)) as DocOf<"PURCHASE">).advanceSettlements).toBeUndefined();
+    await d2.sync();
+    expect(await db().outbox.count()).toBe(0);
+    expect(advanceOf(X, await serverDocs())).toMatchObject({
+      adjustedPaise: 4_000n * RS,
+      remainingPaise: 1_000n * RS,
+    });
+    expect(await due(b)).toBe(12_000n * RS);
+    expect(nonZero(await serverBalances(GA))).toEqual(nonZero(await godownBalances(GA)));
+  });
+
+  it("two offline phones settle on the same purchase: the second waits in the conflict queue", async () => {
+    d1.use();
+    const X = (await upsertMaster(GA, "party", { name: "Ratan", roles: ["FARMER"] }))._id;
+    await payAdvance(GA, X, "OUT", {
+      amountPaise: (5_000n * RS).toString(),
+      paymentDate: D1,
+      mode: "CASH",
+    });
+    const id = await buy(X, 480_000n);
+    await d1.sync();
+    await d2.sync();
+    d1.use();
+    await settle(id, 2_000n);
+    d2.use();
+    await settle(id, 3_000n);
+    await d1.sync();
+    await d2.sync();
+    d2.use();
+    const op = (await db().outbox.toArray()).find((o) => o.entityId === id)!;
+    expect(op.status).toBe("conflict");
+    // The server has d1's settlement only; nothing merged or dropped by itself.
+    const s = await settlements(id);
+    expect(s?.map((x) => x.amountPaise)).toEqual([(2_000n * RS).toString()]);
+    await keepServer(op.seq!);
+    expect(await due(id)).toBe(10_000n * RS);
+    expect((await partyAdvance(GA, X)).remainingPaise).toBe(3_000n * RS);
   });
 });

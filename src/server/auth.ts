@@ -1,26 +1,43 @@
 /**
- * Authentication (spec §12.8, §14):
+ * Authentication (spec §12.8, §14, DECISIONS D60):
  *  - passwords: argon2id (@node-rs/argon2),
  *  - access token: 15-minute HS256 JWT (jose) carrying user + device,
- *  - refresh token: 90-day random token in an httpOnly, Secure, SameSite=Strict cookie, stored
- *    hashed, bound to the device, ROTATED on every use with reuse detection (a reused token
- *    revokes its whole family),
+ *  - refresh token: a random token in an httpOnly, Secure, SameSite=Strict cookie, stored as its
+ *    SHA-256, bound to the device. It is a SLIDING 90-day session: every refresh pushes the expiry
+ *    out again, and a token older than a day is renewed (a new one issued). The old token is never
+ *    "burnt": a phone that lost the response carrying the new cookie (flaky network, the browser
+ *    killed mid-write) still signs in with the old one, which simply gets another new token.
+ *    Before D60 a re-used token killed the whole family, which logged people out at random.
+ *  - A session ends ONLY for an explicit reason the device is told as a code: SESSION_REVOKED
+ *    (signed out from another device / "log out all devices"), PASSWORD_CHANGED, OWNER_DISABLED
+ *    (the user was switched off), or TOKEN_INVALID (no usable refresh token at all).
  *  - login rate limit per phone and per IP (Mongo TTL collection).
  */
-import { createHmac, randomBytes } from "node:crypto";
+import { createHash, createHmac, randomBytes } from "node:crypto";
 import { hash, verify } from "@node-rs/argon2";
 import { SignJWT, errors as joseErrors, jwtVerify } from "jose";
 import type { Db } from "mongodb";
 import { v7 as uuidv7 } from "uuid";
 import type { Device, User } from "@/domain/schemas";
-import { cols, type UserDoc } from "./db";
+import { cols, type RefreshTokenDoc, type UserDoc } from "./db";
 import { serverEnv } from "./env";
 import { ApiError, getCookie } from "./http";
 
 const ISSUER = "dhan-gola";
 export const REFRESH_COOKIE = "dk_rt";
-/** Two tabs refreshing at once: the second within this window gets an access token only. */
-const REFRESH_GRACE_MS = 30_000;
+/** A refresh token is renewed (a new one issued) at most once a day; in between it slides. */
+export const ROTATE_AFTER_MS = 24 * 3_600_000;
+/** The sliding expiry is written at most once an hour (a refresh comes every 15 minutes). */
+const SLIDE_EVERY_MS = 3_600_000;
+
+/** Codes that end a session (the device must sign in again; its data is kept). */
+export const SESSION_END_CODES = [
+  "SESSION_REVOKED",
+  "PASSWORD_CHANGED",
+  "OWNER_DISABLED",
+  "TOKEN_INVALID",
+] as const;
+export type SessionEndCode = (typeof SESSION_END_CODES)[number];
 
 export async function hashPassword(password: string): Promise<string> {
   return hash(password); // argon2id, m=19 MiB, t=2, p=1 (library defaults)
@@ -44,6 +61,8 @@ export function dummyPasswordHash(): Promise<string> {
 export interface AccessClaims {
   userId: string;
   deviceId: string;
+  /** Issued at (ms; the JWT carries seconds). */
+  issuedAtMs?: number;
 }
 
 export async function signAccessToken(
@@ -61,16 +80,32 @@ export async function signAccessToken(
   return { token, expiresAt: new Date(exp * 1000).toISOString() };
 }
 
+/**
+ * Verify an access token. A bad signature (e.g. AUTH_JWT_SECRET changed by a deploy) or an expired
+ * token is UNAUTHORIZED / TOKEN_EXPIRED: the device refreshes and retries, it is never signed out
+ * for it (D60). With AUTH_JWT_SECRET_PREVIOUS set, tokens of the old secret still pass.
+ */
 export async function verifyAccessToken(token: string): Promise<AccessClaims> {
+  const env = serverEnv();
+  const opts = { issuer: ISSUER, algorithms: ["HS256"] };
   try {
-    const { payload } = await jwtVerify(token, serverEnv().jwtSecret, {
-      issuer: ISSUER,
-      algorithms: ["HS256"],
-    });
+    let payload;
+    try {
+      ({ payload } = await jwtVerify(token, env.jwtSecret, opts));
+    } catch (e) {
+      if (!env.jwtSecretPrevious || !(e instanceof joseErrors.JWSSignatureVerificationFailed)) {
+        throw e;
+      }
+      ({ payload } = await jwtVerify(token, env.jwtSecretPrevious, opts));
+    }
     if (typeof payload.sub !== "string" || typeof payload.did !== "string") {
       throw new ApiError(401, "UNAUTHORIZED");
     }
-    return { userId: payload.sub, deviceId: payload.did };
+    return {
+      userId: payload.sub,
+      deviceId: payload.did,
+      ...(typeof payload.iat === "number" ? { issuedAtMs: payload.iat * 1000 } : {}),
+    };
   } catch (e) {
     if (e instanceof ApiError) throw e;
     if (e instanceof joseErrors.JWTExpired) throw new ApiError(401, "TOKEN_EXPIRED");
@@ -104,8 +139,12 @@ export async function authenticate(
   ]);
   if (!user) throw new ApiError(401, "UNAUTHORIZED");
   if (!device || device.userId !== user._id) throw new ApiError(401, "UNAUTHORIZED");
-  if (device.revokedAt) throw new ApiError(401, "DEVICE_REVOKED");
-  if (!user.active) throw new ApiError(403, "USER_INACTIVE");
+  if (!user.active) throw new ApiError(403, "OWNER_DISABLED");
+  if (device.revokedAt) throw new ApiError(401, "SESSION_REVOKED");
+  // Signed out after this token was issued (another device, a password change). A login clears it.
+  if (device.signOut && (claims.issuedAtMs ?? 0) <= Date.parse(device.signOut.at)) {
+    throw new ApiError(401, device.signOut.reason);
+  }
   assertMigrated(user);
   if (user.mustChangePassword && !opts.allowPasswordChange) {
     throw new ApiError(403, "PASSWORD_CHANGE_REQUIRED");
@@ -129,8 +168,21 @@ export function publicUser(u: UserDoc): User {
 
 // ── Refresh tokens ────────────────────────────────────────────────────────────
 
-function tokenId(token: string): string {
+/** The stored key of a refresh token: its SHA-256 (needs no secret, survives a secret change). */
+export function tokenKey(token: string): string {
+  return createHash("sha256").update(token).digest("hex");
+}
+
+/** The key before D60 (HMAC with AUTH_REFRESH_SECRET): such tokens are still found and renewed. */
+function legacyTokenKey(token: string): string {
   return createHmac("sha256", serverEnv().refreshSecret).update(token).digest("hex");
+}
+
+async function findRefreshToken(db: Db, token: string): Promise<RefreshTokenDoc | null> {
+  const k = cols(db).refreshTokens;
+  return (
+    (await k.findOne({ _id: tokenKey(token) })) ?? (await k.findOne({ _id: legacyTokenKey(token) }))
+  );
 }
 
 export async function issueRefreshToken(
@@ -142,7 +194,7 @@ export async function issueRefreshToken(
   const token = randomBytes(32).toString("base64url");
   const now = new Date();
   await cols(db).refreshTokens.insertOne({
-    _id: tokenId(token),
+    _id: tokenKey(token),
     userId,
     deviceId,
     familyId,
@@ -180,45 +232,68 @@ export function clearRefreshCookie(): string {
 export interface RotateResult {
   userId: string;
   deviceId: string;
-  /** New refresh token (absent inside the concurrent-refresh grace window). */
-  newToken?: string;
+  /** The refresh token to (re)send in the cookie: the same one (slid) or a renewed one. */
+  token: string;
+  /** A new token was issued. */
+  renewed: boolean;
 }
 
-/** Rotate a refresh token. Reuse of a spent token revokes the whole family (theft defence). */
+/**
+ * Why a device has no usable session (`deviceId` comes from the request body: the token itself is
+ * missing, expired or of another device). Only these codes sign a device out (D60).
+ */
+export async function sessionEndFor(db: Db, deviceId: string): Promise<ApiError> {
+  const k = cols(db);
+  const device = await k.devices.findOne({ _id: deviceId });
+  const user = device ? await k.users.findOne({ _id: device.userId }) : null;
+  if (user && !user.active) return new ApiError(403, "OWNER_DISABLED");
+  if (device?.signOut) return new ApiError(401, device.signOut.reason);
+  if (device?.revokedAt) return new ApiError(401, "SESSION_REVOKED");
+  return new ApiError(401, "TOKEN_INVALID");
+}
+
+/**
+ * Use a refresh token (D60). A live token of this device always works: younger than a day it
+ * slides (expiry = now + 90 days, the same cookie is sent again), older it is renewed (a new token
+ * in the same family). A token that was already renewed is NOT treated as theft: the phone may
+ * simply have lost the response with the new cookie, so it gets a new one too. Tokens stored
+ * under the pre-D60 key are renewed at once (silent migration).
+ */
 export async function rotateRefreshToken(
   db: Db,
   request: Request,
   deviceId: string,
 ): Promise<RotateResult> {
   const token = getCookie(request, REFRESH_COOKIE);
-  if (!token) throw new ApiError(401, "REFRESH_INVALID");
-  const k = cols(db);
-  const id = tokenId(token);
-  const doc = await k.refreshTokens.findOne({ _id: id });
-  if (!doc || doc.expiresAt.getTime() <= Date.now()) throw new ApiError(401, "REFRESH_INVALID");
-  if (doc.deviceId !== deviceId) throw new ApiError(401, "DEVICE_MISMATCH");
-
-  const claimed = await k.refreshTokens.findOneAndUpdate(
-    { _id: id, usedAt: { $exists: false } },
-    { $set: { usedAt: new Date() } },
-    { returnDocument: "after" },
-  );
-  if (!claimed) {
-    const spent = await k.refreshTokens.findOne({ _id: id });
-    if (spent?.usedAt && Date.now() - spent.usedAt.getTime() <= REFRESH_GRACE_MS) {
-      return { userId: doc.userId, deviceId: doc.deviceId };
-    }
-    await k.refreshTokens.deleteMany({ familyId: doc.familyId });
-    throw new ApiError(401, "REFRESH_REUSED");
+  const doc = token ? await findRefreshToken(db, token) : null;
+  const now = Date.now();
+  if (!token || !doc || doc.expiresAt.getTime() <= now || doc.deviceId !== deviceId) {
+    throw await sessionEndFor(db, deviceId);
   }
-  const newToken = await issueRefreshToken(db, doc.userId, doc.deviceId, doc.familyId);
-  return { userId: doc.userId, deviceId: doc.deviceId, newToken };
+  const k = cols(db).refreshTokens;
+  const legacy = doc._id !== tokenKey(token);
+  if (legacy || doc.usedAt || now - doc.createdAt.getTime() >= ROTATE_AFTER_MS) {
+    const fresh = await issueRefreshToken(db, doc.userId, doc.deviceId, doc.familyId);
+    // The old token keeps its expiry (no more sliding): a lost response can still be repeated.
+    if (!doc.usedAt) {
+      await k.updateOne(
+        { _id: doc._id, usedAt: { $exists: false } },
+        { $set: { usedAt: new Date(now) } },
+      );
+    }
+    return { userId: doc.userId, deviceId: doc.deviceId, token: fresh, renewed: true };
+  }
+  const ttl = serverEnv().refreshTtlDays * 86_400_000;
+  if (doc.expiresAt.getTime() < now + ttl - SLIDE_EVERY_MS) {
+    await k.updateOne({ _id: doc._id }, { $set: { expiresAt: new Date(now + ttl) } });
+  }
+  return { userId: doc.userId, deviceId: doc.deviceId, token, renewed: false };
 }
 
 export async function revokeRefreshFamilyOf(db: Db, request: Request): Promise<void> {
   const token = getCookie(request, REFRESH_COOKIE);
   if (!token) return;
-  const doc = await cols(db).refreshTokens.findOne({ _id: tokenId(token) });
+  const doc = await findRefreshToken(db, token);
   if (doc) await cols(db).refreshTokens.deleteMany({ familyId: doc.familyId });
 }
 

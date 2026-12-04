@@ -1,13 +1,13 @@
 "use client";
 
 import Link from "next/link";
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { Loader2 } from "lucide-react";
 import { AuthHeader, Field, FormError, PasswordInput, TextInput } from "@/components/auth/AuthBits";
 import { useAfterSignIn } from "@/components/auth/useAfterSignIn";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
-import { login } from "@/client/auth/session";
+import { getLogoutReason, getSession, login, type LogoutReason } from "@/client/auth/session";
 import { errorKey } from "@/client/errors";
 import { DomainError } from "@/domain/errors";
 import { useI18n } from "@/i18n/I18nProvider";
@@ -20,6 +20,20 @@ export default function LoginPage() {
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<TKey | null>(null);
+  // Why the server signed this device out (D60): shown until the next sign-in. The mobile number
+  // of the kept session is filled in (same user = local data and unsent entries carry on).
+  const [reason, setReason] = useState<LogoutReason | null>(null);
+  useEffect(() => {
+    let alive = true;
+    void Promise.all([getLogoutReason(), getSession()]).then(([r, s]) => {
+      if (!alive) return;
+      setReason(r ?? null);
+      if (r && s?.user.phone) setPhone((p) => p || s.user.phone);
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -49,6 +63,16 @@ export default function LoginPage() {
       <Card className="shadow-lift rounded-3xl">
         <CardContent className="pt-6">
           <form className="flex flex-col gap-4" onSubmit={(e) => void submit(e)}>
+            {reason ? (
+              <p
+                role="alert"
+                className="rounded-xl bg-amber-50 p-3 text-sm text-amber-950 dark:bg-amber-950/60 dark:text-amber-100"
+                data-testid="logout-reason"
+                data-code={reason.code}
+              >
+                {t(`auth.logoutReason.${reason.code}` as TKey)}
+              </p>
+            ) : null}
             <p className="text-muted-foreground text-sm">{t("auth.loginSubtitle")}</p>
             <Field id="phone" label={t("acct.mobile")}>
               <TextInput

@@ -25,7 +25,7 @@ import { audit, logChanges } from "../changelog";
 import { cols, getDb, getMongoClient, type UserDoc } from "../db";
 import { ApiError, clientIp, handle, json, readJson } from "../http";
 import { generateRecoveryCode, hashRecoveryCode, verifyRecoveryCode } from "../recovery";
-import { registerDevice, revokeDevice, updateUserRecord } from "../users";
+import { registerDevice, revokeDevice, signOutDevices, updateUserRecord } from "../users";
 import type { Db } from "mongodb";
 
 const Id = z.string().min(1).max(64);
@@ -96,7 +96,12 @@ export function recover(request: Request): Promise<Response> {
       set: { passwordHash, recoveryCodeHash, passwordChangedAt: new Date().toISOString() },
       unset: ["mustChangePassword"],
     }));
-    // Every other session must sign in again with the new password.
+    // Every other session must sign in again with the new password (told why: D60).
+    await signOutDevices(
+      db,
+      { userId: user._id, exceptDeviceId: body.deviceId },
+      "PASSWORD_CHANGED",
+    );
     await cols(db).refreshTokens.deleteMany({ userId: user._id });
     const s = await sessionPayload(db, request, fresh, body.deviceId, body.deviceLabel ?? "");
     await audit(db, undefined, {
@@ -231,7 +236,7 @@ export function sessions(request: Request): Promise<Response> {
         label: d.label,
         userAgent: d.userAgent,
         lastSeenAt: d.lastSeenAt,
-        revoked: Boolean(d.revokedAt),
+        revoked: Boolean(d.revokedAt || d.signOut),
         current: d._id === auth.device._id,
       })),
     });
@@ -251,6 +256,31 @@ export function revokeSession(request: Request): Promise<Response> {
     if (!d || d.userId !== auth.user._id) throw new ApiError(404, "NOT_FOUND");
     await revokeDevice(db, deviceId, auth.user._id);
     return json({ ok: true });
+  });
+}
+
+/**
+ * "Log out all other devices" (D60): every other device of mine must sign in again (told
+ * SESSION_REVOKED; its local data and unsent entries are kept). This device stays signed in.
+ */
+export function revokeOtherSessions(request: Request): Promise<Response> {
+  return handle("me/sessions/revoke-others", request, async () => {
+    const db = await getDb();
+    const auth = await authenticate(db, request);
+    const ids = await signOutDevices(
+      db,
+      { userId: auth.user._id, exceptDeviceId: auth.device._id },
+      "SESSION_REVOKED",
+    );
+    await audit(db, undefined, {
+      userId: auth.user._id,
+      deviceId: auth.device._id,
+      entity: "user",
+      entityId: auth.user._id,
+      action: "logout",
+      detail: `others:${ids.length}`,
+    });
+    return json({ ok: true, count: ids.length });
   });
 }
 

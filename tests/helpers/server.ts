@@ -38,6 +38,7 @@ const ROUTES: Record<string, Handler> = {
   "POST /api/business": accountRoutes.updateBusiness,
   "GET /api/me/sessions": accountRoutes.sessions,
   "POST /api/me/sessions/revoke": accountRoutes.revokeSession,
+  "POST /api/me/sessions/revoke-others": accountRoutes.revokeOtherSessions,
   "POST /api/godowns/delete": accountRoutes.deleteGodown,
   "POST /api/sync/push": syncRoutes.push,
   "GET /api/sync/pull": syncRoutes.pull,
@@ -51,6 +52,7 @@ const ROUTES: Record<string, Handler> = {
   "POST /api/cron/daily": adminRoutes.cronDaily,
   "POST /api/cron/storage": adminRoutes.cronStorage,
   "GET /api/admin/integrity": adminRoutes.integrity,
+  "GET /api/admin/profit": adminRoutes.profit,
   "GET /api/admin/storage": adminRoutes.storage,
   "GET /api/admin/users": adminRoutes.users,
   "POST /api/admin/users": adminRoutes.users,
@@ -73,6 +75,10 @@ export class TestDevice {
   offline = false;
   /** When set, the next request matching it reaches the server but its response is lost. */
   dropResponseFor: string | null = null;
+  /** Requests matching this answer with this HTTP status without reaching the server (5xx …). */
+  failWith: { key: string; status: number; times: number } | null = null;
+  /** Requests matching this never answer (until the caller's timeout aborts them). */
+  hangFor: string | null = null;
   requests: string[] = [];
 
   constructor(public readonly name: string) {}
@@ -83,6 +89,17 @@ export class TestDevice {
     const key = `${method} ${url.pathname}`;
     this.requests.push(key);
     if (this.offline) throw new TypeError("Failed to fetch");
+    if (this.failWith && this.failWith.key === key && this.failWith.times > 0) {
+      this.failWith.times--;
+      return new Response("<html>Bad gateway</html>", { status: this.failWith.status });
+    }
+    if (this.hangFor === key) {
+      return new Promise<Response>((_, reject) => {
+        init.signal?.addEventListener("abort", () =>
+          reject(new DOMException("aborted", "AbortError")),
+        );
+      });
+    }
     if (url.pathname === "/api/health") {
       return Response.json({ ok: true, serverTime: new Date().toISOString() });
     }

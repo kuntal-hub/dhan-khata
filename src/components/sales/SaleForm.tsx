@@ -19,15 +19,18 @@ import { Input } from "@/components/ui/input";
 import { VoiceText } from "@/components/voice/VoiceText";
 import { db } from "@/client/db/dexie";
 import { errorKey } from "@/client/errors";
-import { riceShown, useBusiness, useGodownSettings } from "@/client/hooks";
+import { riceShown, useBusiness, useGodownSettings, useViewScope } from "@/client/hooks";
+import { previewSaleProfit } from "@/client/queries/profit";
 import { openTransitPurchases, stockAvailable } from "@/client/queries/sales";
+import { ProfitFigures } from "@/components/profit/ProfitCard";
 import { linkFromLoadItem, newId, saveBillWithInitialPayment, type DraftOf } from "@/client/repo";
 import { paiseToInput, parseAmountField, parseRateField } from "@/client/ui/parse";
 import { todayIST } from "@/domain/dates";
-import { DELIVERY_STATUSES, type DocOf, type Godown, type Sale } from "@/domain/schemas";
+import { DELIVERY_STATUSES, type Doc, type DocOf, type Godown, type Sale } from "@/domain/schemas";
 import { formatWeightNumber } from "@/domain/units";
 import { computeBill } from "@/domain/v2/weightBlock";
 import { useI18n } from "@/i18n/I18nProvider";
+import { registerLateStrings } from "@/i18n/late";
 import type { TKey } from "@/i18n/translate";
 import { cn } from "@/lib/utils";
 import { DateField, FieldBox, PartyPicker, Segmented } from "@/components/entry/Fields";
@@ -42,6 +45,8 @@ import {
   WeightBlockInput,
   type WeightState,
 } from "@/components/entry/WeightBlockInput";
+
+registerLateStrings();
 
 type Load = DocOf<"LOAD">;
 type Source = Sale["source"];
@@ -200,6 +205,47 @@ export function SaleForm({
       existing?._id,
     );
   }, [godown._id, s.product, source, s.varietyId, s.millId, existing?._id]);
+
+  // Live profit preview (D62): this sale costed at the average of its stock on its date.
+  const { entryOnly } = useViewScope();
+  const netG = w.result?.netG;
+  const total = bill?.totalPaise;
+  const preview = useLiveQuery(async () => {
+    if (entryOnly || !s.varietyId || netG === undefined || total === undefined) return undefined;
+    if (source === "TRANSIT" && !s.transitGroup) return undefined;
+    const draft = {
+      _id: existing?._id ?? "preview-sale",
+      type: "SALE",
+      status: "active",
+      godownId: godown._id,
+      number: existing?.number ?? "",
+      createdAt: existing?.createdAt ?? "9999-12-31T23:59:59.999Z",
+      transactionDate: s.date,
+      partyId: s.partyId ?? "",
+      product: s.product,
+      varietyId: s.varietyId,
+      source,
+      ...(source === "MILL" && s.millId ? { sourceMillId: s.millId } : {}),
+      ...(source === "TRANSIT" && s.transitGroup ? { groupId: s.transitGroup } : {}),
+      weight: { netG: netG.toString() },
+      totalPaise: total.toString(),
+      saleStatus: "CONFIRMED",
+    } as unknown as Doc;
+    return previewSaleProfit(godown._id, draft, existing?._id);
+  }, [
+    entryOnly,
+    godown._id,
+    existing?._id,
+    s.date,
+    s.partyId,
+    s.product,
+    s.varietyId,
+    source,
+    s.millId,
+    s.transitGroup,
+    netG?.toString(),
+    total?.toString(),
+  ]);
 
   const lastRate = useLiveQuery(async () => {
     if (!s.partyId || existing) return undefined;
@@ -454,6 +500,12 @@ export function SaleForm({
             <span className="text-muted-foreground text-xs">{t("ui.showCalc")}</span>
           )}
         </button>
+        {preview ? (
+          <section className="bg-card shadow-card flex flex-col gap-2 rounded-2xl border p-4">
+            <span className="text-sm font-semibold">{t("prf.previewTitle")}</span>
+            <ProfitFigures r={preview} preview />
+          </section>
+        ) : null}
         {existing ? null : (
           <section className="bg-card shadow-card flex flex-col gap-3 rounded-2xl border p-4">
             <PaymentFields

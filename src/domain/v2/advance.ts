@@ -23,10 +23,10 @@
  */
 import { DomainError } from "../errors";
 import { maxBig } from "../rounding";
-import { advanceAdjustedOf, billsOf, paidFor } from "./payments";
+import { advanceAdjustedOf, billsOf, formAdvanceOf, paidFor, takesAdvance } from "./payments";
 import type { Doc, Payment, Purchase } from "./schemas";
 
-export { advanceAdjustedOf };
+export { advanceAdjustedOf, takesAdvance };
 
 export interface AdvanceInfo {
   /** Σ active on-account advances paid to the party (OUT). */
@@ -46,15 +46,15 @@ export const NO_ADVANCE: AdvanceInfo = Object.freeze({
   remainingPaise: 0n,
 });
 
-/** Does this document change a party's advance (an on-account advance, or a deduction)? */
+/** Does this document change a party's advance (an on-account advance, or a settlement)? */
 export function isAdvanceDoc(d: Doc): boolean {
   return (
     (d.type === "PAYMENT" && d.source.type === "PARTY_ADVANCE") ||
-    (d.type === "PURCHASE" && !!d.advanceAdjustment)
+    (d.type === "PURCHASE" && takesAdvance(d))
   );
 }
 
-/** 0 = given, 1 = deducted on a purchase, 2 = received back: the order within one day. */
+/** 0 = given, 1 = settled on a purchase, 2 = received back: the order within one day. */
 type Kind = 0 | 1 | 2;
 interface AdvanceEvent {
   partyId: string;
@@ -63,32 +63,46 @@ interface AdvanceEvent {
   amount: bigint;
 }
 
-function eventOf(d: Doc): AdvanceEvent | null {
-  if (d.status !== "active") return null;
+/**
+ * A document's advance events. A purchase has one per settlement: the one made on its form
+ * (dated the purchase) and each later one on its own date (D61). `skipForm`: leave the form
+ * settlement out (that form is being edited; the later ones stay taken).
+ */
+function eventsOfDoc(d: Doc, skipForm = false): AdvanceEvent[] {
+  if (d.status !== "active") return [];
   if (d.type === "PAYMENT" && d.source.type === "PARTY_ADVANCE" && d.partyId) {
-    return {
-      partyId: d.partyId,
-      date: d.paymentDate,
-      kind: d.direction === "OUT" ? 0 : 2,
-      amount: BigInt(d.amountPaise),
-    };
+    return [
+      {
+        partyId: d.partyId,
+        date: d.paymentDate,
+        kind: d.direction === "OUT" ? 0 : 2,
+        amount: BigInt(d.amountPaise),
+      },
+    ];
   }
-  if (d.type === "PURCHASE" && d.advanceAdjustment) {
-    return { partyId: d.partyId, date: d.transactionDate, kind: 1, amount: advanceAdjustedOf(d) };
+  if (d.type === "PURCHASE") {
+    const out: AdvanceEvent[] = [];
+    const form = formAdvanceOf(d);
+    if (form > 0n && !skipForm)
+      out.push({ partyId: d.partyId, date: d.transactionDate, kind: 1, amount: form });
+    for (const s of d.advanceSettlements ?? [])
+      out.push({ partyId: d.partyId, date: s.date, kind: 1, amount: BigInt(s.amountPaise) });
+    return out;
   }
-  return null;
+  return [];
 }
 
 const byOrder = (a: AdvanceEvent, b: AdvanceEvent) =>
   a.date < b.date ? -1 : a.date > b.date ? 1 : a.kind - b.kind;
 
-/** One party's advance events in order (`exceptId`: leave that document out). */
+/**
+ * One party's advance events in order. `exceptId`: a purchase whose FORM settlement is left out
+ * (it is being edited; its later settlements stay, they are still taken).
+ */
 function eventsOf(partyId: string, docs: Iterable<Doc>, exceptId?: string): AdvanceEvent[] {
   const out: AdvanceEvent[] = [];
   for (const d of docs) {
-    if (d._id === exceptId) continue;
-    const e = eventOf(d);
-    if (e && e.partyId === partyId) out.push(e);
+    for (const e of eventsOfDoc(d, d._id === exceptId)) if (e.partyId === partyId) out.push(e);
   }
   return out.sort(byOrder);
 }
@@ -129,11 +143,11 @@ function run(ev: readonly AdvanceEvent[], asOf?: string): { info: AdvanceInfo; o
 export function advanceBook(docs: Iterable<Doc>, asOf?: string): Map<string, AdvanceInfo> {
   const byParty = new Map<string, AdvanceEvent[]>();
   for (const d of docs) {
-    const e = eventOf(d);
-    if (!e) continue;
-    const list = byParty.get(e.partyId);
-    if (list) list.push(e);
-    else byParty.set(e.partyId, [e]);
+    for (const e of eventsOfDoc(d)) {
+      const list = byParty.get(e.partyId);
+      if (list) list.push(e);
+      else byParty.set(e.partyId, [e]);
+    }
   }
   const out = new Map<string, AdvanceInfo>();
   for (const [partyId, ev] of byParty) out.set(partyId, run(ev.sort(byOrder), asOf).info);
@@ -151,8 +165,10 @@ export function advanceOverused(partyId: string, docs: Iterable<Doc>): boolean {
 }
 
 /**
- * The most a purchase of `partyId` dated `date` may take from the advance, every other deduction
- * staying valid (`exceptId`: the purchase itself, when it is edited). 0 when nothing is free.
+ * The most a purchase of `partyId` may take from the advance on `date`, every other settlement
+ * staying valid. `exceptId`: the purchase whose FORM settlement is being edited (given back
+ * first). For a later settlement on a saved purchase leave it out: what that purchase already
+ * took stays taken. 0 when nothing is free.
  */
 export function availableAdvance(
   partyId: string,
@@ -179,15 +195,17 @@ export function availableAdvance(
 }
 
 /**
- * The deduction a purchase gets: as much of the available advance as is still due on it (the
- * farmer's bill less the cash already paid), never below zero. The user never types it.
+ * The most a settlement may be (and what the form proposes): as much of the available advance as
+ * is still due on the purchase (the farmer's bill less the cash already paid and any other
+ * advance already settled on it), never below zero. The user may lower it, never raise it (D61).
  */
 export function proposedAdjustment(
   availablePaise: bigint,
   farmerNetPaise: bigint,
   cashPaidPaise = 0n,
+  otherAdvancePaise = 0n,
 ): bigint {
-  const due = farmerNetPaise - cashPaidPaise;
+  const due = farmerNetPaise - cashPaidPaise - otherAdvancePaise;
   return maxBig(availablePaise < due ? availablePaise : due, 0n);
 }
 
@@ -200,9 +218,47 @@ export function advancePartiesOf(next: Doc, prev?: Doc | null): string[] {
       out.add(d.partyId);
   }
   // A purchase that takes (more of) an advance, maybe on another date or from another party.
-  if (next.type === "PURCHASE" && next.status === "active" && next.advanceAdjustment)
+  if (next.type === "PURCHASE" && next.status === "active" && takesAdvance(next))
     out.add(next.partyId);
   return [...out];
+}
+
+const EDIT_META = new Set(["rev", "updatedAt", "updatedBy", "editReason", "serverSeq"]);
+
+function canonical(v: unknown): string {
+  if (Array.isArray(v)) return `[${v.map(canonical).join(",")}]`;
+  if (v && typeof v === "object") {
+    const o = v as Record<string, unknown>;
+    return `{${Object.keys(o)
+      .filter((k) => o[k] !== undefined)
+      .sort()
+      .map((k) => `${JSON.stringify(k)}:${canonical(o[k])}`)
+      .join(",")}}`;
+  }
+  return JSON.stringify(v);
+}
+
+/**
+ * When a purchase edit changes NOTHING but its later advance settlements (D61): the days of the
+ * settlements it adds or removes. null for any other change. A settlement made today on an old
+ * purchase is then checked against its own day (day lock), not the purchase's closed day.
+ */
+export function settlementOnlyDates(prev: Doc, next: Doc): string[] | null {
+  if (prev.type !== "PURCHASE" || next.type !== "PURCHASE") return null;
+  if (prev.status !== "active" || next.status !== "active") return null;
+  const rest = (p: Purchase) =>
+    canonical(
+      Object.fromEntries(
+        Object.entries(p).filter(([k]) => k !== "advanceSettlements" && !EDIT_META.has(k)),
+      ),
+    );
+  if (rest(prev) !== rest(next)) return null;
+  const a = new Map((prev.advanceSettlements ?? []).map((s) => [s.id, canonical(s)] as const));
+  const b = new Map((next.advanceSettlements ?? []).map((s) => [s.id, canonical(s)] as const));
+  const dates = new Set<string>();
+  for (const s of prev.advanceSettlements ?? []) if (b.get(s.id) !== a.get(s.id)) dates.add(s.date);
+  for (const s of next.advanceSettlements ?? []) if (a.get(s.id) !== b.get(s.id)) dates.add(s.date);
+  return [...dates];
 }
 
 /** The party's documents as they will be after `next` is written (it replaces its old version). */
@@ -221,7 +277,7 @@ export function advanceWriteError(
   next: Doc,
 ): DomainError | null {
   if (!advanceOverused(partyId, after)) return null;
-  if (next.type === "PURCHASE" && next.partyId === partyId && next.advanceAdjustment) {
+  if (next.type === "PURCHASE" && next.partyId === partyId && takesAdvance(next)) {
     const may = availableAdvance(partyId, after, next.transactionDate, next._id);
     return new DomainError("ADVANCE_EXCEEDED", may.toString());
   }

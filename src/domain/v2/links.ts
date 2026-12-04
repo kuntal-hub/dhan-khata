@@ -11,7 +11,7 @@ import { DomainError } from "../errors";
 import { sourceDocId } from "../scope";
 import { assertPaymentDirection } from "./direction";
 import { billsOf, vehicleFareSourceId } from "./payments";
-import type { Doc, DocOf } from "./schemas";
+import { EXPENSE_DEAL_TYPES, type Doc, type DocOf } from "./schemas";
 
 export type DocGetter = (id: string) => Doc | undefined;
 
@@ -77,6 +77,18 @@ export function validateLinks(d: Doc, get: DocGetter): void {
     case "LOAD":
       if (d.link) need(get, d.link.id, d.link.type);
       return;
+    case "EXPENSE": {
+      // A cost linked to a deal (D62): an active purchase, sale, dispatch or conversion.
+      if (!d.linkedDealId) return;
+      const deal = get(d.linkedDealId);
+      if (
+        !deal ||
+        deal.status !== "active" ||
+        !(EXPENSE_DEAL_TYPES as readonly string[]).includes(deal.type)
+      )
+        fail(`deal:${d.linkedDealId}`, "INVALID_REFERENCE");
+      return;
+    }
     default:
       return;
   }
@@ -166,6 +178,8 @@ export function linkedDocIds(d: Doc): string[] {
       return d.linkedLoadId ? [d.linkedLoadId] : [];
     case "LOAD":
       return d.link ? [d.link.id] : [];
+    case "EXPENSE":
+      return d.linkedDealId ? [d.linkedDealId] : [];
     default:
       return [];
   }

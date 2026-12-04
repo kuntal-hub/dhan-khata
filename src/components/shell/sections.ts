@@ -81,6 +81,7 @@ export const SECTIONS: readonly Section[] = [
     match: [],
     tabs: [
       { key: "overview", label: "sections.dashboardTabs.overview" },
+      { key: "profit", label: "sections.dashboardTabs.profit" },
       { key: "cashbook", label: "sections.dashboardTabs.cashbook" },
       { key: "stock", label: "sections.dashboardTabs.stock" },
       { key: "daily", label: "sections.dashboardTabs.daily" },

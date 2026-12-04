@@ -31,12 +31,29 @@ export function transport(): Transport {
   );
 }
 
-export function setAccessToken(token: string | null, expiresAtIso?: string): void {
-  tokens.set(currentDbName(), {
-    token,
-    expiresAt: expiresAtIso ? Date.parse(expiresAtIso) : 0,
-  });
+/**
+ * Keep the access token in memory. `serverTimeIso` (the server's clock when it issued the token)
+ * turns the expiry into THIS device's clock, so a phone whose clock is wrong neither treats a
+ * fresh token as expired nor keeps using a dead one (D60).
+ */
+export function setAccessToken(
+  token: string | null,
+  expiresAtIso?: string,
+  serverTimeIso?: string,
+  dbName: string = currentDbName(),
+): void {
+  const exp = expiresAtIso ? Date.parse(expiresAtIso) : NaN;
+  const server = serverTimeIso ? Date.parse(serverTimeIso) : NaN;
+  const expiresAt = !Number.isFinite(exp)
+    ? 0
+    : Number.isFinite(server)
+      ? Date.now() + (exp - server)
+      : exp;
+  tokens.set(dbName, { token, expiresAt });
 }
+
+/** Default time limit of one request: a hung connection becomes a NetworkError (D60). */
+export const REQUEST_TIMEOUT_MS = 60_000;
 
 export function accessToken(): TokenState {
   return tokens.get(currentDbName()) ?? { token: null, expiresAt: 0 };
@@ -68,6 +85,8 @@ export interface CallOptions {
   body?: unknown;
   auth?: boolean;
   signal?: AbortSignal;
+  /** Give up after this long (default `REQUEST_TIMEOUT_MS`) with a NetworkError. */
+  timeoutMs?: number;
 }
 
 /** Raw call; maps transport failures to NetworkError and error bodies to ApiCallError. */
@@ -80,28 +99,40 @@ export async function apiCall<T>(path: string, opts: CallOptions = {}): Promise<
     if (!tok) throw new ApiCallError(401, "UNAUTHORIZED");
     headers.Authorization = `Bearer ${tok}`;
   }
+  // A request that hangs (a stalled mobile connection, a cold server) ends as a NetworkError:
+  // the app stays signed in and sync retries later.
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), opts.timeoutMs ?? REQUEST_TIMEOUT_MS);
+  const onAbort = () => ctl.abort();
+  if (opts.signal) {
+    if (opts.signal.aborted) ctl.abort();
+    else opts.signal.addEventListener("abort", onAbort, { once: true });
+  }
   let res: Response;
-  try {
-    res = await t.fetch(`${t.baseUrl}${path}`, {
-      method: opts.method ?? (opts.body !== undefined ? "POST" : "GET"),
-      headers,
-      credentials: "same-origin",
-      cache: "no-store",
-      ...(opts.body !== undefined ? { body: JSON.stringify(opts.body) } : {}),
-      ...(opts.signal ? { signal: opts.signal } : {}),
-    });
-  } catch (e) {
-    throw new NetworkError(e);
-  }
-  if (res.status >= 500 || res.status === 429) {
-    if (res.status === 429) throw new ApiCallError(429, "RATE_LIMITED");
-    throw new NetworkError(res.status);
-  }
   let data: unknown;
   try {
-    data = await res.json();
-  } catch (e) {
-    throw new NetworkError(e);
+    try {
+      res = await t.fetch(`${t.baseUrl}${path}`, {
+        method: opts.method ?? (opts.body !== undefined ? "POST" : "GET"),
+        headers,
+        credentials: "same-origin",
+        cache: "no-store",
+        ...(opts.body !== undefined ? { body: JSON.stringify(opts.body) } : {}),
+        signal: ctl.signal,
+      });
+    } catch (e) {
+      throw new NetworkError(e);
+    }
+    if (res.status === 429) throw new ApiCallError(429, "RATE_LIMITED");
+    if (res.status >= 500) throw new NetworkError(res.status);
+    try {
+      data = await res.json();
+    } catch (e) {
+      throw new NetworkError(e);
+    }
+  } finally {
+    clearTimeout(timer);
+    opts.signal?.removeEventListener("abort", onAbort);
   }
   if (!res.ok) {
     const code = (data as { error?: ApiErrorCode }).error ?? "SERVER_ERROR";

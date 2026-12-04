@@ -116,14 +116,30 @@ export const VehicleFareSchema = z.strictObject({
 export type VehicleFare = z.infer<typeof VehicleFareSchema>;
 
 /**
- * The link between a purchase and its party's advance (DECISIONS D59): how much of the advance
- * given earlier this purchase takes off what the farmer is owed. Worked out by the app
- * (min(outstanding advance, what is still due)), never typed; the server checks it again.
+ * The link between a purchase and its party's advance (DECISIONS D59, D61): how much of the
+ * advance given earlier this purchase takes off what the farmer is owed, settled on the purchase
+ * form (dated the purchase date). The app proposes min(available advance, what is still due);
+ * the user may lower it, never raise it; the server checks it again.
  */
 export const AdvanceAdjustmentSchema = z.strictObject({
   amountPaise: PosIntStr,
 });
 export type AdvanceAdjustment = z.infer<typeof AdvanceAdjustmentSchema>;
+
+/**
+ * A later "অগ্রিম থেকে সমন্বয়" on a saved purchase (D61): non-cash, posts nothing, dated on
+ * its own day (on or after the purchase, never in the future). A purchase may get several over
+ * time; removing one gives that advance back.
+ */
+export const AdvanceSettlementSchema = z.strictObject({
+  id: Id,
+  date: YmdStr,
+  amountPaise: PosIntStr,
+  note: z.string().max(200).optional(),
+  /** When it was recorded (device clock). */
+  at: IsoTimestamp,
+});
+export type AdvanceSettlement = z.infer<typeof AdvanceSettlementSchema>;
 
 export const PurchaseSchema = z.strictObject({
   ...DocBaseShape,
@@ -157,6 +173,8 @@ export const PurchaseSchema = z.strictObject({
    * advance settles this much of the farmer's bill. Non-cash and posts nothing; absent = "No".
    */
   advanceAdjustment: AdvanceAdjustmentSchema.optional(),
+  /** Advance settled on this purchase later, from its page (D61). Absent = none. */
+  advanceSettlements: z.array(AdvanceSettlementSchema).min(1).max(100).optional(),
 });
 export type Purchase = z.infer<typeof PurchaseSchema>;
 
@@ -258,8 +276,18 @@ export const ExpenseSchema = z.strictObject({
   dueDate: YmdStr.optional(),
   vehicleId: Id.optional(),
   linkedTripId: Id.optional(),
+  /**
+   * The deal this cost belongs to (DECISIONS D62), same Gola. A PURCHASE: part of the paddy's
+   * cost (capitalised into stock); a SALE / MILL_DISPATCH: a direct expense of that sale; a
+   * CONVERSION: a milling charge, part of the rice's cost. Absent = a general expense. Profit
+   * analysis only: the ledger posts every expense the same way.
+   */
+  linkedDealId: Id.optional(),
 });
 export type Expense = z.infer<typeof ExpenseSchema>;
+
+/** Document types an expense may be linked to (D62). */
+export const EXPENSE_DEAL_TYPES = ["PURCHASE", "SALE", "MILL_DISPATCH", "CONVERSION"] as const;
 
 export const LoadSchema = z.strictObject({
   ...DocBaseShape,

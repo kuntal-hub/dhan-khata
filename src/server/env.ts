@@ -4,6 +4,11 @@ export interface ServerEnv {
   mongoUri: string;
   dbName: string;
   jwtSecret: Uint8Array;
+  /**
+   * The secret used before AUTH_JWT_SECRET was changed (optional): access tokens signed with it
+   * are still accepted until they expire, so a secret change never signs anyone out (D60).
+   */
+  jwtSecretPrevious: Uint8Array | undefined;
   refreshSecret: string;
   cronSecret: string | undefined;
   accessTtlSec: number;
@@ -31,6 +36,10 @@ export function serverEnv(): ServerEnv {
     mongoUri: required("MONGODB_URI"),
     dbName: process.env.MONGODB_DB || "dhankhata",
     jwtSecret: new TextEncoder().encode(required("AUTH_JWT_SECRET", 32)),
+    jwtSecretPrevious:
+      (process.env.AUTH_JWT_SECRET_PREVIOUS ?? "").length >= 32
+        ? new TextEncoder().encode(process.env.AUTH_JWT_SECRET_PREVIOUS)
+        : undefined,
     refreshSecret: required("AUTH_REFRESH_SECRET", 32),
     cronSecret: process.env.CRON_SECRET,
     accessTtlSec: Number.isInteger(ttl) && ttl > 0 ? ttl : 900,

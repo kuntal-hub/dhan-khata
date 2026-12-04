@@ -5,8 +5,10 @@
  * Home route: the I18nProvider loads English lazily there.
  */
 import { en } from "./en";
+import { registerLateStrings } from "./late";
 import { registerDictionary } from "./translate";
 
 registerDictionary("en", en);
+registerLateStrings();
 
 export { translate } from "./translate";

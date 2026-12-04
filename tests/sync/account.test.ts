@@ -237,11 +237,17 @@ describe("business profile and sessions", () => {
     const other = rows.find((r) => !r.current && !r.revoked && r.label === "acct-d2")!;
     await revokeSession(other.id);
     d2.use();
+    // Its access token is refused at once, and so is its refresh token (told why: D60).
+    await expect(d2.sync()).rejects.toMatchObject({ code: "SESSION_REVOKED" });
     d2.dropAccessToken();
-    await expect(d2.sync()).rejects.toMatchObject({ code: "DEVICE_REVOKED" });
-    // A fresh login gives the phone a new session again (data stays on it).
-    await d2.reset();
+    await expect(d2.sync()).rejects.toMatchObject({ code: "SESSION_REVOKED" });
+    expect(await getMeta(META.logoutReason)).toMatchObject({ code: "SESSION_REVOKED" });
+    // Signing in again on the same phone carries on with its data (no wipe, no reset).
+    const kept = await db().vouchers.count();
     await d2.login(OWNER.mobile, OWNER.password);
+    expect(await db().vouchers.count()).toBe(kept);
+    expect(await getMeta(META.logoutReason)).toBeUndefined();
+    await d2.sync();
   });
 });
 

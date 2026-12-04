@@ -10,7 +10,9 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useLiveQuery } from "dexie-react-hooks";
 import { useState } from "react";
-import { History, Printer, Truck, Undo2 } from "lucide-react";
+import { HandCoins, History, Printer, Truck, Undo2 } from "lucide-react";
+import { AdvanceSettlementRows, SettleAdvanceSheet } from "@/components/purchase/AdvanceSettle";
+import { partyAdvance } from "@/client/queries/advance";
 import { todayIST } from "@/domain/dates";
 import { billState, billsOf, vehicleFareSourceId } from "@/domain/v2/payments";
 import type { TKey } from "@/i18n/translate";
@@ -60,6 +62,13 @@ function Detail() {
   }, [id]);
   const [paying, setPaying] = useState(useParam("pay") === "1");
   const [payingFare, setPayingFare] = useState(false);
+  const [settling, setSettling] = useState(false);
+  // The party's advance still outstanding today (D61): "অগ্রিম থেকে সমন্বয় করুন" shows with it.
+  const partyId = data?.doc.partyId;
+  const advanceLeft = useLiveQuery(
+    async () => (godown && partyId ? (await partyAdvance(godown._id, partyId)).remainingPaise : 0n),
+    [godown?._id, partyId],
+  );
   const [reversing, setReversing] = useState(false);
   const [reason, setReason] = useState("");
   if (data === undefined) return <Loading />;
@@ -80,9 +89,12 @@ function Detail() {
   const status = voided ? "VOID" : st.status;
   const o = { digits, monKg: business?.monKg };
   const bags = doc.weight.mode === "BAGS" ? (doc.weight.bags ?? []) : [];
-  // Advance deducted on this purchase (D59): non-cash, counted as paid; the rest is net payable.
+  // Advance settled on this purchase (D59 on the form, D61 later): non-cash, counted as paid; the
+  // rest is the net due.
   const advance = st.advancePaise;
   const netPayable = st.bill.totalPaise - advance;
+  const canSettle =
+    !voided && !readOnly && !doc.interGola && st.duePaise > 0n && (advanceLeft ?? 0n) > 0n;
   const payText =
     st.duePaise > 0n
       ? t(doc.dueDate ? "wa.pay" : "wa.payNoDate", {
@@ -294,6 +306,22 @@ function Detail() {
           ) : null
         }
       >
+        {canSettle ? (
+          <Button
+            variant="outline"
+            className="mb-2 h-11 w-full border-sky-300 text-sky-900 dark:text-sky-100"
+            onClick={() => setSettling(true)}
+            data-testid="settle-advance-open"
+          >
+            <HandCoins className="size-5" aria-hidden />
+            {t("adv.settle")}
+          </Button>
+        ) : null}
+        <AdvanceSettlementRows
+          purchase={doc}
+          godownId={godown._id}
+          writable={!voided && !readOnly}
+        />
         <PaymentList
           payments={farmerPays}
           godownId={godown._id}
@@ -443,6 +471,15 @@ function Detail() {
           direction="OUT"
           totalPaise={netPayable}
           paidPaise={st.paidPaise - advance}
+        />
+      ) : null}
+      {settling && canSettle ? (
+        <SettleAdvanceSheet
+          open={settling}
+          onOpenChange={setSettling}
+          godownId={godown._id}
+          purchase={doc}
+          duePaise={st.duePaise}
         />
       ) : null}
       {payingFare && fareSt && !voided && !readOnly && fareSt.duePaise > 0n ? (

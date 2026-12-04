@@ -85,7 +85,7 @@ export interface UserDoc extends User {
 }
 
 export interface RefreshTokenDoc {
-  _id: string; // HMAC of the token
+  _id: string; // SHA-256 of the token (before D60: HMAC with AUTH_REFRESH_SECRET)
   userId: string;
   deviceId: string;
   familyId: string;
