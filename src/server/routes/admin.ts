@@ -21,6 +21,7 @@ import {
   restoreBackup,
   revokeUserDevice,
   serverIntegrity,
+  serverProfit,
   setAppSettings,
   setMyPrefs,
   storageUsage,
@@ -101,6 +102,23 @@ export function integrity(request: Request): Promise<Response> {
     const auth = await authenticate(db, request);
     const godownId = Id.parse(new URL(request.url).searchParams.get("godownId"));
     return json(await serverIntegrity(db, auth.user, godownId));
+  });
+}
+
+/** The server's profit of one Gola for a range (D62): GET ?godownId=&from=&to= */
+export function profit(request: Request): Promise<Response> {
+  return handle("admin/profit", request, async () => {
+    const db = await getDb();
+    const auth = await authenticate(db, request);
+    const q = new URL(request.url).searchParams;
+    const godownId = Id.parse(q.get("godownId"));
+    const ymd = z
+      .string()
+      .regex(/^\d{4}-\d{2}-\d{2}$/)
+      .optional();
+    const from = ymd.parse(q.get("from") ?? undefined);
+    const to = ymd.parse(q.get("to") ?? undefined);
+    return json(await serverProfit(db, auth.user, godownId, from, to));
   });
 }
 

@@ -67,6 +67,12 @@ export async function revokeSession(deviceId: string): Promise<void> {
   await authedCall("/api/me/sessions/revoke", { body: { deviceId } });
 }
 
+/** "Log out all other devices" (D60): they must sign in again; this one stays signed in. */
+export async function revokeOtherSessions(): Promise<number> {
+  return (await authedCall<{ count: number }>("/api/me/sessions/revoke-others", { body: {} }))
+    .count;
+}
+
 /** Owner, online: delete a Gola with no transactions (others can only be archived). */
 export async function deleteEmptyGola(godownId: string): Promise<void> {
   await authedCall("/api/godowns/delete", { body: { godownId } });

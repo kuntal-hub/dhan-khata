@@ -12,10 +12,15 @@ import {
 function New() {
   const { godown, readOnly } = useWriteGodown();
   const category = useParam("category") ?? undefined;
+  const link = useParam("link") ?? undefined;
   if (readOnly || !godown) return <ReadOnlyNotice reason={readOnly ?? "noGodown"} />;
   return (
     <Fresh>
-      <ExpenseForm godown={godown} {...(category ? { presetCategory: category } : {})} />
+      <ExpenseForm
+        godown={godown}
+        {...(category ? { presetCategory: category } : {})}
+        {...(link ? { presetDeal: link } : {})}
+      />
     </Fresh>
   );
 }

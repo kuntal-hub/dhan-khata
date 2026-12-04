@@ -18,6 +18,7 @@ import {
   type RuntimeCaching,
   type SerwistGlobalConfig,
 } from "serwist";
+import { isNetworkOnly } from "@/client/pwa/swRules";
 
 declare global {
   interface WorkerGlobalScope extends SerwistGlobalConfig {
@@ -29,7 +30,8 @@ declare const self: ServiceWorkerGlobalScope;
 
 const runtimeCaching: RuntimeCaching[] = [
   {
-    matcher: ({ url, sameOrigin }) => sameOrigin && url.pathname.startsWith("/api/"),
+    // Auth and sync answers are never cached or replayed (D60).
+    matcher: ({ url, sameOrigin }) => isNetworkOnly(url, sameOrigin),
     handler: new NetworkOnly(),
   },
   {

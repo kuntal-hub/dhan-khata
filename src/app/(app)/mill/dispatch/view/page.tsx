@@ -22,6 +22,7 @@ import { WhatsAppButton } from "@/components/kit/WhatsApp";
 import { Loading } from "@/components/lists/common";
 import { Cell, HistoryPanel, ReverseButton } from "@/components/mill/common";
 import { RefundSheet } from "@/components/mill/RefundSheet";
+import { ProfitCard } from "@/components/profit/ProfitCard";
 import { PageTitle } from "@/components/shell/PageTitle";
 import { PageSuspense, ReadOnlyNotice, useParam, useWriteGodown } from "@/components/system/page";
 import { Button } from "@/components/ui/button";
@@ -206,6 +207,8 @@ function Detail() {
           </div>
         ) : null}
       </Panel>
+
+      {!voided ? <ProfitCard godownId={godown._id} dealId={doc._id} /> : null}
 
       <Panel
         title={t("mill.payments")}

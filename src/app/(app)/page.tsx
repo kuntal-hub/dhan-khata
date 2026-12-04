@@ -16,6 +16,10 @@ const DailyOverview = dynamic(() => import("@/components/dashboard/DailyOverview
   ssr: false,
   loading,
 });
+const ProfitTab = dynamic(() => import("@/components/dashboard/ProfitTab"), {
+  ssr: false,
+  loading,
+});
 
 /** Section 1 — ড্যাশবোর্ড / Dashboard (requirement_v2 §12.1). */
 export default function DashboardPage() {
@@ -24,7 +28,9 @@ export default function DashboardPage() {
       <SectionPage
         sectionKey="dashboard"
         render={(tab) =>
-          tab === "cashbook" ? (
+          tab === "profit" ? (
+            <ProfitTab />
+          ) : tab === "cashbook" ? (
             <Cashbook />
           ) : tab === "stock" ? (
             <StockTab />

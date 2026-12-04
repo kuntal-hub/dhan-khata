@@ -5,7 +5,7 @@
  */
 import { db } from "../db/dexie";
 import { META, getMeta, getSession } from "../db/meta";
-import { isReauthError, isRevokedError, onAuthEvent } from "../auth/session";
+import { isReauthError, onAuthEvent } from "../auth/session";
 import { withSyncLock } from "./locks";
 import { flushPrefs } from "./prefs";
 import { pullAll, type PullProgress } from "./pull";
@@ -171,8 +171,9 @@ export class SyncEngine {
       this.backoff = 0;
       this.set({ authRequired: false });
     } catch (e) {
-      if (isRevokedError(e)) this.set({ deviceRevoked: true, lastError: "DEVICE_REVOKED" });
-      else if (isReauthError(e)) this.set({ authRequired: true, lastError: "REAUTH" });
+      // Only an explicit reason from the server ends the session (D60); a network error, a
+      // timeout or a 5xx just shows the sync error and retries with backoff.
+      if (isReauthError(e)) this.set({ authRequired: true, lastError: "REAUTH" });
       else if (e instanceof ApiCallError && e.code === "PASSWORD_CHANGE_REQUIRED") {
         // Set by the operator meanwhile: the next sign-in asks for a new password. No retries.
         this.set({ lastError: e.code });

@@ -5,6 +5,7 @@
  * date, due date, notes; paid / still to pay; every payment with its own date (edit / reverse /
  * receipt); "+ পেমেন্ট দিন"; edit, void (with its payments), history.
  */
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useLiveQuery } from "dexie-react-hooks";
 import { useState } from "react";
@@ -26,6 +27,9 @@ import { useActiveGodown, useBusiness } from "@/client/hooks";
 import { paymentsOf, stateOf } from "@/client/queries/purchases";
 import { voidDoc } from "@/client/repo";
 import { useI18n } from "@/i18n/I18nProvider";
+import { registerLateStrings } from "@/i18n/late";
+
+registerLateStrings();
 
 function Detail() {
   const { t, money, date, count } = useI18n();
@@ -38,15 +42,16 @@ function Detail() {
     if (!id) return null;
     const doc = await db().vouchers.get(id);
     if (!doc || doc.type !== "EXPENSE") return null;
-    const [party, category, payments] = await Promise.all([
+    const [party, category, payments, deal] = await Promise.all([
       doc.partyId ? db().parties.get(doc.partyId) : undefined,
       db()
         .expenseCategories.where("[godownId+code]")
         .equals([doc.godownId, doc.categoryCode])
         .first(),
       paymentsOf(doc._id),
+      doc.linkedDealId ? db().vouchers.get(doc.linkedDealId) : undefined,
     ]);
-    return { doc, party, category, payments };
+    return { doc, party, category, payments, deal };
   }, [id]);
   const [paying, setPaying] = useState(false);
   const [reversing, setReversing] = useState(false);
@@ -54,7 +59,17 @@ function Detail() {
   if (data === undefined) return <Loading />;
   if (data === null || !godown || data.doc.godownId !== godown._id)
     return <ReadOnlyNotice reason="notFound" />;
-  const { doc, party, category, payments } = data;
+  const { doc, party, category, payments, deal } = data;
+  const dealHref =
+    deal?.type === "PURCHASE"
+      ? `/purchase/view?id=${deal._id}`
+      : deal?.type === "SALE"
+        ? `/sales/view?id=${deal._id}`
+        : deal?.type === "MILL_DISPATCH"
+          ? `/mill/dispatch/view?id=${deal._id}`
+          : deal?.type === "CONVERSION"
+            ? `/mill/conversion/view?id=${deal._id}`
+            : undefined;
   const active = payments.filter((p) => p.status === "active");
   const st = stateOf(doc, active)!;
   const voided = doc.status === "void";
@@ -119,6 +134,27 @@ function Detail() {
             <div className="col-span-2">
               <dt className="text-muted-foreground text-xs">{t("xp.notes")}</dt>
               <dd>{doc.notes}</dd>
+            </div>
+          ) : null}
+          {deal && dealHref ? (
+            <div className="col-span-2">
+              <dt className="text-muted-foreground text-xs">{t("prf.linkTo")}</dt>
+              <dd>
+                <Link href={dealHref} className="text-primary" data-testid="detail-deal">
+                  {t("prf.linkedTo", {
+                    kind: t(
+                      deal.type === "PURCHASE"
+                        ? "prf.link.PURCHASE"
+                        : deal.type === "SALE"
+                          ? "prf.link.SALE"
+                          : deal.type === "MILL_DISPATCH"
+                            ? "prf.link.MILL_DISPATCH"
+                            : "prf.link.CONVERSION",
+                    ),
+                    number: deal.number,
+                  })}
+                </Link>
+              </dd>
             </div>
           ) : null}
         </dl>

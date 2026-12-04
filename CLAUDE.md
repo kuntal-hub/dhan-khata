@@ -126,6 +126,21 @@ Keep this list up to date.
 - Shared rules `domain/v2/advance.ts` (`advanceOf`/`advanceBook`, `availableAdvance`, `proposedAdjustment`, `advanceWriteError`, `advanceBillError`, `separateAdvance`): device `assertAdvanceGuard` (repo/docs, create / edit / void) and server `checkAdvance` (applyOp) call the same functions; `ADVANCE_EXCEEDED` / `ADVANCE_USED`. Reads `queries/advance.ts` (`partyAdvance`, `advanceForPurchase`). Never auto-fix a refused op: `resolve.dropAdvanceDeduction` is the user's Sync-screen choice.
 - Due & Advance keeps a buy-side party's outstanding advance on its own অগ্রিম row (`PartyDue.advance` / `separateAdvancePaise`; key rows by party + category); dashboard `farmerAdvancePaise`; `LedgerRow.advancePaise` = non-cash memo row (no debit / credit). i18n namespace `adv`.
 
+## Key building blocks (settle from advance later, D61)
+- Later settlements: `Purchase.advanceSettlements[] {id, date, amountPaise, note?, at}` (non-cash, posts nothing), next to the form's `advanceAdjustment`. Read them only through `advanceAdjustedOf` (form + later), `formAdvanceOf`, `laterAdvanceOf`, `takesAdvance` (`domain/v2/payments`); the advance book counts each on its own date.
+- Write with `settleFromAdvance` / `removeAdvanceSettlement` (`repo/advance.ts`, an edit of the purchase); the most allowed is `settlementRoom` (`queries/advance.ts`). A settlement-only edit is day-locked by the settlement dates (`settlementOnlyDates`). Full edits must carry `existing.advanceSettlements`. UI `components/purchase/AdvanceSettle.tsx`; i18n `adv` (wording "অগ্রিম থেকে সমন্বয়").
+
+## Key building blocks (sessions, D60)
+- Logout ONLY on `SESSION_END_CODES` (`server/auth.ts`) → client `SessionEndedError` / `isReauthError` (`client/auth/session.ts`); never on network errors, offline, timeouts or 5xx. Never add another path that sets `authRequired` or wipes tokens.
+- Refresh is single-flight (`refreshAccess`: in-tab promise + `navigator.locks` + BroadcastChannel `dk-auth`); never call `/api/auth/refresh` directly. Refresh tokens are keyed by `tokenKey` (SHA-256) and never kill the family; sign devices out with `signOutDevices(db, …, reason)` (`server/users.ts`), not by deleting tokens. The reason shows on the login page (`META.logoutReason`).
+- `apiCall` has a 60 s timeout (`CallOptions.timeoutMs` for long calls). The SW keeps every `/api/*` network-only (`client/pwa/swRules.ts`).
+
+## Key building blocks (profit analysis, D62)
+- One pure engine `domain/v2/profit.ts` (`profitBook`, `dealProfit`, `periodProfit`, `profitBy`, `profitTrend`, `stockMovement`, `serialisePeriod`): device `client/queries/profit.ts` (+ `queries/consolidated/profit.ts`), server `serverProfit` (`GET /api/admin/profit`). Never compute profit anywhere else; reports' "gross profit" uses it too. The ledger's posting is NOT changed by it.
+- Costs linked to a deal: `Expense.linkedDealId` (PURCHASE → capitalised, SALE / MILL_DISPATCH → direct cost, CONVERSION → rice cost); checked by `validateLinks` + `collectRefs`. Picker `components/expenses/DealPicker`; `?link=<id>` on `/expenses/new`.
+- UI: `components/profit/ProfitCard` (`ProfitCard`, `ProfitFigures`), Dashboard tab `components/dashboard/ProfitTab` (lazy). Hidden from the `entry` role.
+- Late Bengali strings: namespaces used only off the Home route live in `i18n/v2/bnLate.ts` (now `prf`); every module that renders them calls `registerLateStrings()` (`@/i18n/late`) at top level. Put a new namespace there when Home JS (`pnpm check:bundle`) is tight.
+
 ## Key building blocks (multi-owner, D57)
 - One deployment, many independent owners (businesses). **Every server read or write an owner can trigger must stay inside `user.businessId`**: Golas via `godownIdsFor`, users via `businessUserIds` / `userOfBusiness` (`server/admin.ts`); another business's record = `NOT_FOUND`. Unique indexes are per business (`{businessId, code}`, `{businessId, number}`); app settings are `appSettings._id = businessId` (`getAppSettings(db, businessId)`).
 - Owners are created only by `server/provision.ts` (`createOwner`, `planOwner`, `temporaryPassword`) from `scripts/create-owner.ts`. Never call `createBusinessWithOwner` / `createOwner` from `src/app`, `src/server/routes` or `src/client` (`tests/unit/no-public-signup.test.ts`).

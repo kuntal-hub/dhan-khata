@@ -3,10 +3,10 @@
  * derived from the ACTIVE payments of each purchase (never stored).
  */
 import { todayIST } from "@/domain/dates";
-import { advanceBook, isAdvanceDoc, separateAdvance } from "@/domain/v2/advance";
+import { advanceBook, isAdvanceDoc, separateAdvance, takesAdvance } from "@/domain/v2/advance";
 import {
-  advanceAdjustedOf,
   billState,
+  formAdvanceOf,
   billsOf,
   matchesPayFilter,
   type BillState,
@@ -248,26 +248,57 @@ export async function partyLedger(
     byDoc.set(l.voucherId, e);
   }
   const docs = await d.vouchers.bulkGet([...byDoc.keys()]);
-  const rows = docs
+  // One entry per ledger document, plus a non-cash memo per advance settlement of this party's
+  // purchases (D59 under its purchase, D61 on its own day), in date order.
+  type Entry =
+    | { kind: "line"; date: string; ts: string; doc: Doc; dr: bigint; cr: bigint }
+    | { kind: "memo"; date: string; ts: string; doc: Doc; amount: bigint };
+  const entries: Entry[] = docs
     .filter((x): x is Doc => !!x)
-    .map((doc) => ({ doc, ...byDoc.get(doc._id)! }))
-    .sort((a, b) =>
-      a.date === b.date ? (a.doc.createdAt < b.doc.createdAt ? -1 : 1) : a.date < b.date ? -1 : 1,
-    );
+    .map((doc) => ({ kind: "line" as const, ts: doc.createdAt, doc, ...byDoc.get(doc._id)! }));
+  const inRange = (date: string) => (!from || date >= from) && (!to || date <= to);
+  const purchases = (
+    await d.vouchers.where("[godownId+partyId]").equals([godownId, partyId]).toArray()
+  ).filter((x): x is Purchase => x.type === "PURCHASE" && x.status === "active" && takesAdvance(x));
+  for (const p of purchases) {
+    const form = formAdvanceOf(p);
+    if (form > 0n && inRange(p.transactionDate))
+      entries.push({
+        kind: "memo",
+        date: p.transactionDate,
+        ts: `${p.createdAt}~`,
+        doc: p,
+        amount: form,
+      });
+    for (const s of p.advanceSettlements ?? []) {
+      if (inRange(s.date))
+        entries.push({
+          kind: "memo",
+          date: s.date,
+          ts: s.at,
+          doc: p,
+          amount: BigInt(s.amountPaise),
+        });
+    }
+  }
+  entries.sort((a, b) =>
+    a.date !== b.date ? (a.date < b.date ? -1 : 1) : a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : 0,
+  );
   let bal = opening;
-  const out: LedgerRow[] = rows.flatMap((r) => {
-    bal += r.dr - r.cr;
-    const row = {
-      date: r.date,
-      doc: r.doc,
-      debitPaise: r.dr,
-      creditPaise: r.cr,
-      balancePaise: bal,
-    };
-    // The advance deducted on this party's purchase: a non-cash line under it (D59).
-    const adv =
-      r.doc.type === "PURCHASE" && r.doc.partyId === partyId ? advanceAdjustedOf(r.doc) : 0n;
-    return adv > 0n ? [row, { ...row, debitPaise: 0n, creditPaise: 0n, advancePaise: adv }] : [row];
+  const out: LedgerRow[] = entries.map((e) => {
+    if (e.kind === "memo") {
+      // Non-cash: no debit / credit, the balance is unchanged.
+      return {
+        date: e.date,
+        doc: e.doc,
+        debitPaise: 0n,
+        creditPaise: 0n,
+        balancePaise: bal,
+        advancePaise: e.amount,
+      };
+    }
+    bal += e.dr - e.cr;
+    return { date: e.date, doc: e.doc, debitPaise: e.dr, creditPaise: e.cr, balancePaise: bal };
   });
   return { opening, rows: out, closing: bal };
 }

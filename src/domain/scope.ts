@@ -54,6 +54,7 @@ export function collectRefs(d: Doc): Ref[] {
       add("party", d.partyId);
       add("vehicle", d.vehicleId);
       add("voucher", d.linkedTripId);
+      add("voucher", d.linkedDealId);
       break;
     case "LOAD":
       add("party", d.fromPartyId);

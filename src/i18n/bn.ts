@@ -4,6 +4,9 @@
  * Plural entries are objects with `one` / `other`. Interpolation: `{name}`.
  */
 import { bnV2 } from "./v2/bn";
+import type { bnLate } from "./v2/bnLate";
+
+type BnLate = typeof bnLate;
 
 export const bn = {
   ...bnV2,
@@ -128,6 +131,15 @@ export const bn = {
     deviceRevokedBody:
       "মালিক এই ফোনের অনুমতি বাতিল করেছেন। ফোনের ডেটা মুছে ফেলা হয়নি — মালিকের সাথে যোগাযোগ করুন।",
     otherUserPending: "অন্য ব্যবহারকারীর না-পাঠানো এন্ট্রি আছে — আগে সেগুলো সিঙ্ক করুন",
+    /** Why the server signed this device out (D60), on the login page. */
+    logoutReason: {
+      SESSION_REVOKED:
+        "অন্য একটি ফোন থেকে এই ফোনটি লগ আউট করা হয়েছে — আবার লগইন করুন। আপনার ডেটা নিরাপদ আছে।",
+      PASSWORD_CHANGED: "পাসওয়ার্ড পরিবর্তন হয়েছে, আবার লগইন করুন। আপনার ডেটা নিরাপদ আছে।",
+      OWNER_DISABLED:
+        "মালিক এই ব্যবহারকারী বন্ধ করেছেন — মালিকের সাথে যোগাযোগ করুন। ফোনের ডেটা মুছে ফেলা হয়নি।",
+      TOKEN_INVALID: "লগইনের মেয়াদ শেষ হয়েছে — আবার লগইন করুন। আপনার ডেটা নিরাপদ আছে।",
+    },
   },
   bootstrap: {
     progress: "ডেটা নামানো হচ্ছে… {percent}",
@@ -232,12 +244,16 @@ export const bn = {
       NOTEBOOK_PAID_OVER_TOTAL: "জমা মোট বাকির চেয়ে বেশি হতে পারে না",
       NOTEBOOK_OVERPAYMENT: "বাকির চেয়ে বেশি জমা নেওয়া যাবে না",
       ADVANCE_EXCEEDED:
-        "এই অগ্রিম আগেই অন্য কেনায় কাটা হয়েছে (হয়তো অন্য ফোন থেকে) — যতটা বাকি আছে তার বেশি কাটা যাবে না",
-      ADVANCE_USED: "এই অগ্রিম কেনায় কাটা হয়েছে — আগে সেই কেনা থেকে 'অগ্রিম থেকে কাটবেন?' না করুন",
+        "এই অগ্রিম আগেই অন্য কেনায় সমন্বয় হয়েছে (হয়তো অন্য ফোন থেকে), বা এই কেনার বাকি এর চেয়ে কম — যতটা বাকি আছে তার বেশি সমন্বয় করা যাবে না",
+      ADVANCE_USED: "এই অগ্রিম কোনো কেনায় সমন্বয় করা হয়েছে — আগে সেই কেনা থেকে সমন্বয় বাতিল করুন",
     },
     api: {
-      UNAUTHORIZED: "আবার লগইন করুন",
-      TOKEN_EXPIRED: "আবার লগইন করুন",
+      UNAUTHORIZED: "লগইন যাচাই করা যায়নি — একটু পরে আবার চেষ্টা করুন",
+      TOKEN_EXPIRED: "লগইন যাচাই করা যায়নি — একটু পরে আবার চেষ্টা করুন",
+      SESSION_REVOKED: "এই ফোনটি লগ আউট করা হয়েছে — আবার লগইন করুন",
+      PASSWORD_CHANGED: "পাসওয়ার্ড পরিবর্তন হয়েছে, আবার লগইন করুন",
+      OWNER_DISABLED: "এই ব্যবহারকারী বন্ধ করা আছে",
+      TOKEN_INVALID: "আবার লগইন করুন",
       DEVICE_REVOKED: "এই ফোনের অনুমতি বাতিল করা হয়েছে",
       USER_INACTIVE: "এই ব্যবহারকারী বন্ধ করা আছে",
       DATA_NOT_MIGRATED:
@@ -417,4 +433,5 @@ export const bn = {
 } as const;
 
 type Widen<T> = T extends string ? string : { [K in keyof T]: Widen<T[K]> };
-export type Dictionary = Widen<typeof bn>;
+/** The canonical shape: start-up strings + the late ones (`./late`, registered on demand). */
+export type Dictionary = Widen<typeof bn & BnLate>;

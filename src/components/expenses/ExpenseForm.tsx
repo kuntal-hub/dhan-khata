@@ -39,6 +39,7 @@ import { DateField, FieldBox, PartyPicker, Segmented } from "@/components/entry/
 import { emptyPay, PaymentFields, toPart, type PayState } from "@/components/entry/Payments";
 import { lazyToast } from "@/components/system/IdleToaster";
 import { categoryName, NewCategorySheet } from "./category";
+import { DealPicker } from "./DealPicker";
 
 type PayMode = "FULL" | "PART" | "NONE";
 
@@ -54,6 +55,8 @@ interface State {
   notes: string;
   /** Optional: the vehicle this expense is for (shown with that vehicle's costs). */
   vehicleId?: string;
+  /** Optional: the deal this cost belongs to (profit analysis, D62). */
+  dealId?: string;
   // Farmer-payment flow
   farmerId?: string;
   billId?: string | "ADVANCE";
@@ -72,6 +75,7 @@ function initial(existing?: Expense): State {
       pay: emptyPay(existing.expenseDate),
       notes: existing.notes ?? "",
       ...(existing.vehicleId ? { vehicleId: existing.vehicleId } : {}),
+      ...(existing.linkedDealId ? { dealId: existing.linkedDealId } : {}),
     };
   }
   const today = todayIST();
@@ -90,16 +94,20 @@ export function ExpenseForm({
   godown,
   existing,
   presetCategory,
+  presetDeal,
 }: {
   godown: Godown;
   existing?: Expense;
   presetCategory?: string;
+  /** "+ এই বিক্রির খরচ" from a sale's profit card: the deal to link. */
+  presetDeal?: string;
 }) {
   const { t, money, date } = useI18n();
   const router = useRouter();
   const [s, setS] = useState<State>(() => ({
     ...initial(existing),
     ...(presetCategory && !existing ? { categoryCode: presetCategory } : {}),
+    ...(presetDeal && !existing ? { dealId: presetDeal } : {}),
   }));
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -154,6 +162,7 @@ export function ExpenseForm({
         ...(s.notes.trim() ? { notes: s.notes.trim() } : {}),
         ...(s.vehicleId ? { vehicleId: s.vehicleId } : {}),
         ...(existing?.linkedTripId ? { linkedTripId: existing.linkedTripId } : {}),
+        ...(s.dealId ? { linkedDealId: s.dealId } : {}),
       };
       const r = await saveBillWithInitialPayment(
         godown._id,
@@ -491,6 +500,11 @@ export function ExpenseForm({
               value={s.vehicleId}
               onChange={(vehicleId) => set({ vehicleId })}
               testId="expense-vehicle"
+            />
+            <DealPicker
+              godownId={godown._id}
+              value={s.dealId}
+              onChange={(dealId) => set({ dealId })}
             />
           </>
         )}

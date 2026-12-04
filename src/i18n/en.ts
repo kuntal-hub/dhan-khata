@@ -126,6 +126,14 @@ export const en = {
     deviceRevokedBody:
       "The owner revoked this phone's access. Data on the phone has not been deleted — contact the owner.",
     otherUserPending: "Another user's entries are not synced yet — sync them first",
+    logoutReason: {
+      SESSION_REVOKED:
+        "This phone was logged out from another device — please log in again. Your data is safe.",
+      PASSWORD_CHANGED: "Password changed, please log in again. Your data is safe.",
+      OWNER_DISABLED:
+        "The owner switched this user off — please contact the owner. Nothing on this phone was deleted.",
+      TOKEN_INVALID: "Your login has expired — please log in again. Your data is safe.",
+    },
   },
   bootstrap: {
     progress: "Downloading data… {percent}",
@@ -233,13 +241,17 @@ export const en = {
       NOTEBOOK_PAID_OVER_TOTAL: "Paid can't be more than the total due",
       NOTEBOOK_OVERPAYMENT: "A payment can't be more than what is still due",
       ADVANCE_EXCEEDED:
-        "This advance was already deducted in another purchase (maybe from another phone) — you can't deduct more than is left",
+        "This advance was already settled on another purchase (maybe from another phone), or this purchase owes less — you can't settle more than is left",
       ADVANCE_USED:
-        "This advance was deducted in a purchase — first set 'Deduct from advance?' to No there",
+        "This advance was settled on a purchase — first undo the settlement on that purchase",
     },
     api: {
-      UNAUTHORIZED: "Please log in again",
-      TOKEN_EXPIRED: "Please log in again",
+      UNAUTHORIZED: "Couldn't verify the login — try again in a moment",
+      TOKEN_EXPIRED: "Couldn't verify the login — try again in a moment",
+      SESSION_REVOKED: "This phone was logged out — please log in again",
+      PASSWORD_CHANGED: "Password changed, please log in again",
+      OWNER_DISABLED: "This user is switched off",
+      TOKEN_INVALID: "Please log in again",
       DEVICE_REVOKED: "This phone's access has been revoked",
       USER_INACTIVE: "This user is switched off",
       DATA_NOT_MIGRATED:

@@ -137,9 +137,24 @@ export function PurchaseList() {
                 href={`/purchase/view?id=${r.doc._id}`}
                 testId="purchase-row"
                 extra={
-                  r.doc.status === "active" && r.state.duePaise > 0n ? (
-                    <span className="tabular text-xs text-red-700">
-                      {t("pay.due", { amount: money(r.state.duePaise) })}
+                  r.doc.status === "active" &&
+                  (r.state.duePaise > 0n || r.state.advancePaise > 0n) ? (
+                    <span className="flex flex-wrap justify-end gap-1">
+                      {r.state.advancePaise > 0n ? (
+                        // Settled from the party's advance (D59 / D61): non-cash, shown apart.
+                        <span
+                          className="tabular rounded-full bg-sky-50 px-2 text-[11px] text-sky-800 dark:bg-sky-950/60 dark:text-sky-200"
+                          data-testid="purchase-advance-tag"
+                          data-paise={r.state.advancePaise.toString()}
+                        >
+                          {t("adv.tag", { amount: money(r.state.advancePaise) })}
+                        </span>
+                      ) : null}
+                      {r.state.duePaise > 0n ? (
+                        <span className="tabular text-xs text-red-700">
+                          {t("pay.due", { amount: money(r.state.duePaise) })}
+                        </span>
+                      ) : null}
                     </span>
                   ) : null
                 }

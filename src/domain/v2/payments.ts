@@ -198,12 +198,25 @@ export const vehicleFareOf = (p: Pick<Purchase, "vehicleFare">): bigint =>
 /** What the farmer of a purchase is owed: the total less the vehicle fare. */
 export const farmerNetOf = (p: Pick<Purchase, "totalPaise" | "vehicleFare">): bigint =>
   BigInt(p.totalPaise) - vehicleFareOf(p);
-/** The advance a purchase takes off the farmer's bill (0 when none, D59). */
-export const advanceAdjustedOf = (p: Pick<Purchase, "advanceAdjustment">): bigint =>
+/** The advance settled on the purchase form (D59): 0 when none. */
+export const formAdvanceOf = (p: Pick<Purchase, "advanceAdjustment">): bigint =>
   p.advanceAdjustment ? BigInt(p.advanceAdjustment.amountPaise) : 0n;
-/** What the farmer still gets in money: his bill less the advance deducted (D59). */
+/** Advance settled later from the purchase's page (D61): Σ of its settlements. */
+export const laterAdvanceOf = (p: Pick<Purchase, "advanceSettlements">): bigint =>
+  sumBig((p.advanceSettlements ?? []).map((s) => BigInt(s.amountPaise)));
+/**
+ * All the advance a purchase takes off the farmer's bill (0 when none): settled on the form
+ * (D59) plus every later settlement (D61). Non-cash; counted as paid on the bill.
+ */
+export const advanceAdjustedOf = (
+  p: Pick<Purchase, "advanceAdjustment" | "advanceSettlements">,
+): bigint => formAdvanceOf(p) + laterAdvanceOf(p);
+/** Does the purchase take anything from its party's advance? */
+export const takesAdvance = (p: Pick<Purchase, "advanceAdjustment" | "advanceSettlements">) =>
+  !!p.advanceAdjustment || !!p.advanceSettlements?.length;
+/** What the farmer still gets in money: his bill less the advance settled (D59, D61). */
 export const netPayableOf = (
-  p: Pick<Purchase, "totalPaise" | "vehicleFare" | "advanceAdjustment">,
+  p: Pick<Purchase, "totalPaise" | "vehicleFare" | "advanceAdjustment" | "advanceSettlements">,
 ): bigint => farmerNetOf(p) - advanceAdjustedOf(p);
 export const openingDueSourceId = (openingId: string, partyId: string) => `${openingId}:${partyId}`;
 

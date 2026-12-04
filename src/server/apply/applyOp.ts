@@ -43,6 +43,8 @@ import {
   advanceBillError,
   advancePartiesOf,
   advanceWriteError,
+  settlementOnlyDates,
+  takesAdvance,
   withWrite,
 } from "@/domain/v2/advance";
 import { cashEffects } from "@/domain/v2/cashbook";
@@ -374,10 +376,11 @@ async function applyDoc(
   // ── Day lock (internal roles only; the owner may write any day) ──
   if (role !== "owner") {
     const settings = await settingsOf(db, g, session);
-    const dates = new Set([
-      businessDateOf(incoming),
-      ...(current ? [businessDateOf(current)] : []),
-    ]);
+    // A later advance settlement on an old purchase is checked against its own day (D61).
+    const only = current && !isVoid ? settlementOnlyDates(current, incoming) : null;
+    const dates = new Set(
+      only ?? [businessDateOf(incoming), ...(current ? [businessDateOf(current)] : [])],
+    );
     for (const date of dates) {
       const ds = await k.dayStatus.findOne({ _id: `${g}:${date}` }, { session });
       if (
@@ -719,6 +722,7 @@ async function checkAdvance(
           $or: [
             { type: "PAYMENT", "source.type": "PARTY_ADVANCE" },
             { type: "PURCHASE", advanceAdjustment: { $exists: true } },
+            { type: "PURCHASE", "advanceSettlements.0": { $exists: true } },
           ],
         },
         { session },
@@ -727,7 +731,7 @@ async function checkAdvance(
     const e = advanceWriteError(partyId, withWrite(docs, incoming), incoming);
     if (e) throw new Reject(e.code, e.detail);
   }
-  if (incoming.type === "PURCHASE" && incoming.status === "active" && incoming.advanceAdjustment) {
+  if (incoming.type === "PURCHASE" && incoming.status === "active" && takesAdvance(incoming)) {
     const pays = (await k.vouchers
       .find(
         {

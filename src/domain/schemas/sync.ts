@@ -177,7 +177,12 @@ export type ApiErrorCode =
   | "MOBILE_TAKEN"
   | "PASSWORD_CHANGE_REQUIRED"
   | "PASSWORD_SAME"
-  | "SERVER_ERROR";
+  | "SERVER_ERROR"
+  // A session ended for an explicit reason (D60): the only codes that sign a device out.
+  | "SESSION_REVOKED"
+  | "PASSWORD_CHANGED"
+  | "OWNER_DISABLED"
+  | "TOKEN_INVALID";
 
 export const LoginRequestSchema = z.strictObject({
   phone: z.string().min(10).max(15),
